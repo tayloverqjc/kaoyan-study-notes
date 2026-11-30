@@ -83,17 +83,18 @@ main{min-width:0;padding:34px 0 118px;max-width:820px}
 .resume-button #resume-label{font-size:14px;color:var(--ink)}
 
 /* Knowledge Point Mastery Focus Bar */
-.kp-focus-bar{position:relative;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px 16px;padding:14px 18px 16px;margin:0 0 26px;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 1px 2px rgba(15,23,42,.04);overflow:hidden}
+.kp-focus-bar{position:relative;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 16px;padding:13px 18px 15px;margin:0 0 24px;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 1px 2px rgba(15,23,42,.04);overflow:hidden}
 .kp-seg{display:inline-flex;align-items:center;padding:3px;border-radius:9px;background:var(--surface-subtle);border:1px solid var(--line);gap:2px}
 .kp-seg button{min-height:34px;padding:0 13px;border-radius:7px;font-size:13px;font-weight:500;color:var(--muted);white-space:nowrap;transition:background-color 150ms cubic-bezier(.22,1,.36,1),color 150ms cubic-bezier(.22,1,.36,1)}
 .kp-seg button:hover{color:var(--ink)}
 .kp-seg button[aria-pressed=true]{background:var(--paper);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(15,23,42,.07)}
 .kp-seg button[data-kp-view=weak][aria-pressed=true]{color:var(--weak)}
-.kp-bar-meta{display:flex;align-items:center;flex-wrap:wrap;gap:12px;font-size:13px;font-variant-numeric:tabular-nums;color:var(--muted)}
+.kp-bar-meta{display:flex;align-items:center;flex-wrap:wrap;gap:10px;font-size:13px;font-variant-numeric:tabular-nums;color:var(--muted)}
 .kp-stat-mastered{color:var(--mastered);font-weight:600}
 .kp-stat-weak{color:var(--weak);font-weight:600}
-.kp-reset-btn{font-size:13px;color:var(--muted);padding:4px 9px;border-radius:6px;border:1px solid var(--line);background:var(--page);transition:color 150ms ease,border-color 150ms ease}
-.kp-reset-btn:hover{color:var(--ink);border-color:var(--line-strong)}
+.kp-rapid-btn,.kp-reset-btn{display:inline-flex;align-items:center;gap:5px;min-height:30px;font-size:12.5px;color:var(--muted);padding:0 10px;border-radius:7px;border:1px solid var(--line);background:var(--page);white-space:nowrap;transition:color 150ms ease,border-color 150ms ease,background-color 150ms ease}
+.kp-rapid-btn:hover,.kp-reset-btn:hover{color:var(--ink);border-color:var(--line-strong)}
+.kp-rapid-btn[aria-pressed=true]{color:var(--mastered);border-color:color-mix(in srgb,var(--mastered) 48%,transparent);background:var(--mastered-soft);font-weight:600}
 .kp-progress-track{position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--surface-subtle)}
 .kp-progress-fill{height:100%;width:0;background:var(--mastered);transition:width 240ms cubic-bezier(.22,1,.36,1)}
 
@@ -102,38 +103,70 @@ main{min-width:0;padding:34px 0 118px;max-width:820px}
 .kp-empty-banner p{margin:0 0 18px;font-size:14px;color:var(--muted);line-height:1.7}
 .kp-empty-banner button{display:inline-flex;align-items:center;min-height:40px;padding:0 18px;border-radius:8px;background:var(--accent);color:var(--accent-ink);font-size:13px;font-weight:600}
 
-/* Knowledge Point Heading & State Styles */
-.kp-head{display:flex!important;align-items:flex-start;justify-content:space-between;gap:12px;position:relative;transition:background-color 180ms cubic-bezier(.22,1,.36,1),opacity 180ms ease}
+/* Section Heading & Callout Inline Controls (quiet at rest, crisp on hover/active) */
+.kp-head{display:flex!important;align-items:flex-start;justify-content:space-between;gap:12px;position:relative;transition:background-color 180ms cubic-bezier(.22,1,.36,1),opacity 220ms cubic-bezier(.22,1,.36,1),filter 220ms ease}
 .kp-heading-text{flex:1;min-width:0}
-.kp-actions{display:inline-flex;align-items:center;gap:5px;flex:none;margin-top:2px;font-family:var(--sans);font-weight:500;letter-spacing:0;line-height:1;opacity:.56;transition:opacity 160ms ease}
-.kp-head:hover .kp-actions,.kp-head:focus-within .kp-actions,.kp-head[data-kp-state] .kp-actions{opacity:1}
-.kp-btn{display:inline-flex;align-items:center;gap:4px;min-height:28px;padding:0 9px;border-radius:7px;border:1px solid var(--line);background:var(--paper);color:var(--muted);font-size:12.5px;font-weight:500;white-space:nowrap;transition:background-color 150ms cubic-bezier(.22,1,.36,1),border-color 150ms ease,color 150ms ease,transform 140ms ease}
-.kp-btn svg{width:13px;height:13px;flex:none}
+.kp-actions{display:inline-flex;align-items:center;gap:5px;flex:none;margin-top:2px;font-family:var(--sans);font-weight:500;letter-spacing:0;line-height:1;opacity:.22;transition:opacity 160ms ease}
+.kp-head:hover .kp-actions,.kp-head:focus-within .kp-actions,.kp-head[data-kp-state] .kp-actions,.callout>summary:hover .kp-actions,.callout>summary:focus-within .kp-actions,.callout[data-kp-state]>summary .kp-actions,html.kp-rapid-mode .kp-actions{opacity:1}
+.kp-btn{display:inline-flex;align-items:center;gap:4px;min-height:27px;padding:0 8px;border-radius:7px;border:1px solid var(--line);background:var(--paper);color:var(--muted);font-size:12px;font-weight:500;white-space:nowrap;transition:background-color 150ms cubic-bezier(.22,1,.36,1),border-color 150ms ease,color 150ms ease}
+.kp-btn svg{width:12.5px;height:12.5px;flex:none}
 .kp-btn:hover{color:var(--ink);border-color:var(--line-strong);background:var(--surface-subtle)}
 .kp-btn-weak:hover,.kp-btn-weak[aria-pressed=true]{color:var(--weak);border-color:color-mix(in srgb,var(--weak) 42%,transparent);background:var(--weak-soft)}
 .kp-btn-weak[aria-pressed=true]{font-weight:600}
 .kp-btn-slash:hover,.kp-btn-slash[aria-pressed=true]{color:var(--mastered);border-color:color-mix(in srgb,var(--mastered) 42%,transparent);background:var(--mastered-soft)}
 .kp-btn-slash[aria-pressed=true]{font-weight:600}
-.kp-btn-peek{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 30%,transparent);background:var(--accent-soft)}
-.kp-btn-peek:hover{border-color:var(--accent)}
+.callout>summary .kp-actions{margin-top:0;margin-left:4px}
 
-/* Weak state styling */
-.kp-head[data-kp-state=weak]{border-left:3px solid var(--weak)!important;padding-left:14px!important;padding-right:10px;padding-top:8px;padding-bottom:8px;border-radius:0 8px 8px 0;background:color-mix(in srgb,var(--weak-soft) 72%,transparent)}
-.kp-body-weak{border-left:2px solid color-mix(in srgb,var(--weak) 32%,transparent);padding-left:14px}
+/* Fine-Grained Atomic Items (li, p, callout, tr) */
+.kp-atom{position:relative;border-radius:6px;transition:opacity 220ms cubic-bezier(.22,1,.36,1),background-color 180ms ease,filter 220ms ease}
+.kp-atom-hover{background:color-mix(in srgb,var(--accent-soft) 36%,transparent)}
+.article tr.kp-atom{border-radius:0}
+.article tr.kp-atom.kp-atom-hover td{background:color-mix(in srgb,var(--accent-soft) 45%,var(--paper))!important}
+html.kp-rapid-mode .kp-atom{cursor:pointer}
+html.kp-rapid-mode .kp-atom:hover{background:color-mix(in srgb,var(--mastered-soft) 55%,transparent)}
+html.kp-rapid-mode .article tr.kp-atom:hover td{background:color-mix(in srgb,var(--mastered-soft) 55%,var(--paper))!important}
+.kp-li-lead{display:block;border-radius:6px}
+
+/* Elegant Ghost-Ink Dimming for Slashed ("斩") Items */
+.kp-dimmed:not(.kp-head){opacity:.29;filter:saturate(.25);transition:opacity 220ms cubic-bezier(.22,1,.36,1),filter 220ms ease}
+.kp-dimmed:not(.kp-head):hover,.kp-dimmed:not(.kp-head):focus-within,.kp-dimmed.kp-atom-hover{opacity:.72;filter:saturate(.78)}
+.kp-head.kp-dimmed{border-bottom-color:color-mix(in srgb,var(--line) 48%,transparent)}
+.kp-head.kp-dimmed .kp-heading-text{opacity:.32;filter:saturate(.25);transition:opacity 220ms cubic-bezier(.22,1,.36,1),filter 220ms ease}
+.kp-head.kp-dimmed:hover .kp-heading-text,.kp-head.kp-dimmed:focus-within .kp-heading-text{opacity:.72;filter:saturate(.78)}
+.kp-head.kp-dimmed .kp-actions{opacity:.68}
+.kp-head.kp-dimmed:hover .kp-actions{opacity:1}
+.callout.kp-dimmed{opacity:.31;filter:saturate(.25);box-shadow:none}
+.callout.kp-dimmed:hover,.callout.kp-dimmed:focus-within{opacity:.78;filter:saturate(.82)}
+.article tr.kp-dimmed td{opacity:.29;filter:saturate(.2);transition:opacity 220ms ease,filter 220ms ease}
+.article tr.kp-dimmed:hover td,.article tr.kp-dimmed.kp-atom-hover td{opacity:.76;filter:saturate(.78)}
+.kp-li-group-dim>.kp-li-label{opacity:.36;transition:opacity 220ms ease}
+html[data-theme=dark] .kp-dimmed:not(.kp-head),html[data-theme=dark] .article tr.kp-dimmed td,html[data-theme=glass] .kp-dimmed:not(.kp-head),html[data-theme=glass] .article tr.kp-dimmed td{opacity:.33}
+
+/* Weak ("不熟练") Highlighting — Always 100% Crisp Even Inside Slashed Parent */
+.kp-head[data-kp-state=weak]{border-left:3px solid var(--weak)!important;padding-left:14px!important;padding-right:10px;padding-top:7px;padding-bottom:7px;border-radius:0 8px 8px 0;background:color-mix(in srgb,var(--weak-soft) 72%,transparent);opacity:1!important;filter:none!important}
+.kp-atom[data-kp-state=weak]:not(tr):not(.callout){border-left:2.5px solid var(--weak);padding:5px 10px 5px 12px;margin-left:-14px;border-radius:0 7px 7px 0;background:color-mix(in srgb,var(--weak-soft) 62%,transparent);opacity:1!important;filter:none!important}
+.article li.kp-atom[data-kp-state=weak]{margin-left:0;padding:5px 10px 5px 11px;list-style-position:outside}
+.callout[data-kp-state=weak]{border-left:3.5px solid var(--weak)!important;background:color-mix(in srgb,var(--weak-soft) 42%,var(--paper))!important;opacity:1!important;filter:none!important}
+.article tr.kp-atom[data-kp-state=weak] td{background:color-mix(in srgb,var(--weak-soft) 72%,var(--paper))!important;opacity:1!important;filter:none!important}
+.article tr.kp-atom[data-kp-state=weak] td:first-child{box-shadow:inset 3px 0 0 var(--weak)}
+.kp-body-weak{border-left:2px solid color-mix(in srgb,var(--weak) 28%,transparent);padding-left:14px}
 .article ul.kp-body-weak,.article ol.kp-body-weak{padding-left:calc(1.4em + 14px)}
 
-/* Mastered (Slashed) collapsed bar state in 'all' mode */
-.kp-head.kp-collapsed-bar{margin:.6em 0!important;padding:9px 14px!important;border:1px solid var(--line)!important;border-left:3px solid var(--mastered)!important;border-radius:9px!important;background:var(--paper)!important;font-size:14px!important;font-family:var(--sans)!important;font-weight:500!important;line-height:1.5!important;color:var(--muted)!important;opacity:.82}
-.kp-head.kp-collapsed-bar:hover{opacity:1;border-color:var(--line-strong)!important}
-.kp-head.kp-collapsed-bar .kp-heading-text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--muted) 55%,transparent)}
-.kp-head.kp-collapsed-bar .kp-heading-text::before{content:"已斩";display:inline-block;margin-right:8px;font-size:12px;font-weight:600;color:var(--mastered);text-decoration:none}
-.kp-head.kp-temp-expanded{border-left:3px dashed var(--mastered)!important;padding-left:14px!important;border-radius:0 8px 8px 0;background:color-mix(in srgb,var(--mastered-soft) 55%,transparent)}
+/* Shared Floating Micro-Toolbar for Fine-Grained Atomic Items */
+.kp-float-bar{position:fixed;z-index:45;display:inline-flex;align-items:center;gap:4px;padding:3px 4px;border-radius:9px;background:var(--paper);border:1px solid var(--line-strong);box-shadow:0 8px 24px rgba(15,23,42,.14);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);transition:opacity 120ms ease,transform 120ms cubic-bezier(.22,1,.36,1)}
+html[data-theme=dark] .kp-float-bar{box-shadow:0 10px 28px rgba(0,0,0,.45)}
+html[data-theme=glass] .kp-float-bar{background:rgba(14,22,33,.9);border-color:rgba(255,255,255,.18);box-shadow:0 12px 32px rgba(0,0,0,.5)}
+.kp-float-bar .kp-btn{min-height:28px;padding:0 9px;border-color:transparent;background:transparent}
+.kp-float-bar .kp-btn:hover{background:var(--surface-subtle)}
+.kp-float-bar .kp-btn-weak[aria-pressed=true]{background:var(--weak-soft);border-color:color-mix(in srgb,var(--weak) 40%,transparent)}
+.kp-float-bar .kp-btn-slash[aria-pressed=true]{background:var(--mastered-soft);border-color:color-mix(in srgb,var(--mastered) 40%,transparent)}
+.kp-float-sep{width:1px;height:14px;background:var(--line)}
 
 /* Context-only ancestor heading in 'weak' mode */
-.kp-context-ancestor{opacity:.68;font-size:14px!important;padding:6px 0!important;margin:1.2em 0 .4em!important;border-top:0!important;border-bottom:1px dashed var(--line)!important}
+.kp-context-ancestor{opacity:.64!important;filter:none!important;font-size:14px!important;padding:6px 0!important;margin:1.2em 0 .4em!important;border-top:0!important;border-bottom:1px dashed var(--line)!important}
 .kp-context-ancestor .kp-actions{display:none!important}
 
-/* Hidden nodes */
+/* Hidden nodes (for 'hide' & 'weak' modes) */
 .kp-hidden{display:none!important}
 
 /* Bold-paragraph knowledge points in Math & Linear Algebra */
@@ -381,10 +414,10 @@ html[data-theme=glass] .wallpaper-picker{display:block}
   .kp-focus-bar{padding:12px 13px 14px;gap:10px}
   .kp-seg{width:100%}
   .kp-seg button{flex:1;padding:0 8px}
-  .kp-actions{opacity:.88;gap:4px}
-  .kp-btn{min-height:30px;padding:0 8px;font-size:12px}
+  .kp-actions{opacity:.78;gap:4px}
+  .kp-btn{min-height:28px;padding:0 8px;font-size:12px}
   .kp-head{flex-wrap:wrap;row-gap:6px}
-  .kp-head.kp-collapsed-bar{flex-wrap:nowrap}
+  .kp-atom[data-kp-state=weak]:not(tr):not(.callout){margin-left:-8px;padding-left:9px}
   .article h1{font-size:1.38em;scroll-margin-top:68px}
   .article h2{font-size:1.18em;scroll-margin-top:68px}
   .article h3{font-size:1.04em}
@@ -403,4 +436,4 @@ html[data-theme=glass] .wallpaper-picker{display:block}
 }
 @media(hover:hover){.toc a:hover{color:var(--accent);background:var(--accent-soft)}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
-@media print{.topbar,.sidebar,.reader-dock,dialog,.image-hint,.resume-button,.skip-link,.kp-focus-bar,.kp-actions,.mindmap-return-bar,.mindmap-hero-link{display:none!important}.kp-hidden{display:revert!important}.layout{display:block;padding:0;max-width:none}main{padding:0;max-width:none}.article{font-size:11pt}.table-scroll,.math-display,.math-inline{overflow:visible}.note-figure{break-inside:avoid}.chapter-end{display:none}body{background:#fff;color:#000}}
+@media print{.topbar,.sidebar,.reader-dock,dialog,.image-hint,.resume-button,.skip-link,.kp-focus-bar,.kp-actions,.kp-float-bar,.mindmap-return-bar,.mindmap-hero-link{display:none!important}.kp-hidden{display:revert!important}.kp-dimmed{opacity:1!important;filter:none!important}.layout{display:block;padding:0;max-width:none}main{padding:0;max-width:none}.article{font-size:11pt}.table-scroll,.math-display,.math-inline{overflow:visible}.note-figure{break-inside:avoid}.chapter-end{display:none}body{background:#fff;color:#000}}

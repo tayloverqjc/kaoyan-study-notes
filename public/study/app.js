@@ -137,7 +137,7 @@ function currentWallpaper() {
 
 function currentKpDefault() {
   const p = readPrefs();
-  return p.kpView === 'all' ? 'all' : 'focus';
+  return p.kpView === 'hide' ? 'hide' : 'dim';
 }
 
 function applyTheme() {
@@ -177,10 +177,10 @@ function setAppWallpaper(wp) {
 
 function setKpDefault(view) {
   const p = readPrefs();
-  p.kpView = view === 'all' ? 'all' : 'focus';
+  p.kpView = view === 'hide' ? 'hide' : 'dim';
   writePrefs(p);
   applyTheme();
-  showToast(p.kpView === 'focus' ? '阅读页默认隐藏已斩考点' : '阅读页默认折叠显示已斩考点');
+  showToast(p.kpView === 'dim' ? '阅读页默认以淡化字迹展示已斩条目' : '阅读页默认隐藏已斩条目');
 }
 
 function storageKeyForUrl(url) {
@@ -517,7 +517,7 @@ function renderShelfView(stats) {
     ['linear', '线性代数']
   ];
 
-  const leadBits = ['408 四科与数学二强化全章节及思维导图，支持逐考点斩除隐藏与不熟练标记。'];
+  const leadBits = ['408 四科与数学二强化全章节及思维导图，支持按条淡化已斩考点与标记不熟练。'];
   if (stats.slashedList.length || stats.weakList.length) {
     leadBits.push(`当前累计已斩 ${stats.slashedList.length} 处、标记不熟练 ${stats.weakList.length} 处。`);
   }

@@ -24,7 +24,7 @@
         theme: state.theme,
         dayTheme: state.dayTheme,
         wallpaper: state.wallpaper,
-        kpView: globalPrefs.kpView || 'focus'
+        kpView: globalPrefs.kpView || 'dim'
       }));
     } catch {}
     persist();
@@ -124,16 +124,28 @@
   });
   if (!storageAvailable) $('.storage-note').textContent = '当前浏览器限制本地存储，本次阅读仍可调整偏好。';
 
-  /* ==================== Readable Text Helper ==================== */
-  const readableText = element => {
-    if (!element) return '';
-    const clone = element.cloneNode(true);
-    clone.querySelectorAll('.kp-actions').forEach(n => n.remove());
-    clone.querySelectorAll('.math[data-tex]').forEach(node => node.replaceWith(' ' + (node.dataset.tex || '').trim() + ' '));
-    return clone.textContent.replace(/\s+/g, ' ').trim();
+  /* ==================== Fast SVG-Skipping Text Helper ==================== */
+  const fastText = root => {
+    if (!root) return '';
+    let out = '';
+    const walk = node => {
+      if (node.nodeType === 3) { out += node.nodeValue; return; }
+      if (node.nodeType !== 1) return;
+      const tag = node.tagName;
+      if (tag === 'SVG' || tag === 'SCRIPT' || tag === 'STYLE') return;
+      if (node.classList.contains('kp-actions') || node.classList.contains('kp-float-bar')) return;
+      if (node.classList.contains('math') && node.dataset.tex) {
+        out += ' ' + node.dataset.tex.trim() + ' ';
+        return;
+      }
+      for (let c = node.firstChild; c; c = c.nextSibling) walk(c);
+    };
+    walk(root);
+    return out.replace(/\s+/g, ' ').trim();
   };
+  const readableText = fastText;
 
-  /* ==================== Knowledge Point Slash / Hide / Weak Engine ==================== */
+  /* ==================== Two-Layer Fine-Grained Mastery Engine ==================== */
   const article = $('#article');
   const SKIP_EXACT = new Set([
     '考纲定位', '章节知识脉络', '本章先建立一张总图', '这一节要解决什么问题',
@@ -155,16 +167,15 @@
     if (el.tagName !== 'P') return false;
     const first = el.firstElementChild;
     if (!first || first.tagName !== 'STRONG') return false;
-    const full = readableText(el);
-    const strongTxt = readableText(first);
+    const full = fastText(el);
+    const strongTxt = fastText(first);
     if (!strongTxt) return false;
     const hasTag = /【[🔥⚡📌💤]/.test(full);
     const isNumbered = /^\d+\.\s*/.test(strongTxt);
     if (!hasTag && !isNumbered) return false;
-    const clone = el.cloneNode(true);
-    clone.firstElementChild?.remove();
-    const rest = clone.textContent.replace(/【[^】]*】/g, '').trim();
-    return rest.length <= 4;
+    let rest = '';
+    for (let n = first.nextSibling; n; n = n.nextSibling) rest += fastText(n);
+    return rest.replace(/【[^】]*】/g, '').trim().length <= 4;
   };
   const nodeRank = el => {
     const t = el.tagName;
@@ -178,95 +189,91 @@
 
   const ICON_FLAG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3v18M5 4h11l-2.5 4.5L16 13H5"/></svg>';
   const ICON_SLASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg>';
-  const ICON_EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>';
 
   const urlParams = new URLSearchParams(location.search);
   const articleChildren = article ? [...article.children] : [];
-  const kps = [];
-  const kpById = new Map();
-  const kpByDomId = new Map();
   const childRanks = articleChildren.map(nodeRank);
+
+  const sections = [];
+  const atoms = [];
+  const itemById = new Map();
+  const sectionByDomId = new Map();
+  const atomByEl = new Map();
   const seenKeyCounts = new Map();
-  const tempExpanded = new Set();
+  const parentLiGroups = [];
 
-  // Identify structural ancestors and markable knowledge points
-  for (let i = 0; i < articleChildren.length; i++) {
-    const rank = childRanks[i];
-    if (!rank) continue;
-    const el = articleChildren[i];
-    const rawText = readableText(el);
-    const title = cleanKpTitle(rawText);
-    if (!title || SKIP_EXACT.has(title) || SKIP_RE.test(title)) continue;
+  const allocKey = base => {
+    const occ = (seenKeyCounts.get(base) || 0) + 1;
+    seenKeyCounts.set(base, occ);
+    return occ === 1 ? base : `${base}-${occ}`;
+  };
 
-    // Range extends until next node with rank > 0 && rank <= current rank
-    let endIdx = articleChildren.length;
-    for (let j = i + 1; j < articleChildren.length; j++) {
-      if (childRanks[j] > 0 && childRanks[j] <= rank) {
-        endIdx = j;
-        break;
-      }
-    }
-    // Trim trailing <hr> immediately before next peer/parent heading
-    while (endIdx > i + 1 && articleChildren[endIdx - 1].tagName === 'HR') {
-      endIdx--;
-    }
-
-    const baseHash = `${rank}:${fnv1a(title.toLowerCase())}`;
-    const occ = (seenKeyCounts.get(baseHash) || 0) + 1;
-    seenKeyCounts.set(baseHash, occ);
-    const id = occ === 1 ? `kp-${baseHash}` : `kp-${baseHash}-${occ}`;
-    const domId = el.id || `kp-anchor-${i}`;
-    if (!el.id) el.id = domId;
-
-    // Find enclosing ancestor heading elements (including structural headings for context)
-    const ancestorNodes = [];
-    let minRank = rank;
-    for (let j = i - 1; j >= 0; j--) {
+  const findAncestors = topIdx => {
+    const anc = [];
+    let minRank = 99;
+    for (let j = topIdx - 1; j >= 0; j--) {
       const r = childRanks[j];
       if (r > 0 && r < minRank) {
-        ancestorNodes.push(articleChildren[j]);
+        anc.push(articleChildren[j]);
         minRank = r;
         if (r === 1) break;
       }
     }
+    return anc;
+  };
 
-    if (rank === 5) el.classList.add('kp-point-p');
-    el.classList.add('kp-head');
-    el.dataset.kpId = id;
-
-    // Move existing child nodes into span.kp-heading-text cleanly (preserves MathJax SVGs)
-    const textWrap = document.createElement('span');
-    textWrap.className = 'kp-heading-text';
-    while (el.firstChild) textWrap.append(el.firstChild);
-    el.append(textWrap);
-
+  const makeInlineButtons = (item, onToggle) => {
     const actions = document.createElement('span');
     actions.className = 'kp-actions';
-
-    const btnPeek = document.createElement('button');
-    btnPeek.type = 'button';
-    btnPeek.className = 'kp-btn kp-btn-peek';
-    btnPeek.hidden = true;
-    btnPeek.innerHTML = `${ICON_EYE}<span>展开</span>`;
-
     const btnWeak = document.createElement('button');
     btnWeak.type = 'button';
     btnWeak.className = 'kp-btn kp-btn-weak';
     btnWeak.setAttribute('aria-pressed', 'false');
-    btnWeak.title = '标记为不熟练，汇总到薄弱考点';
+    btnWeak.title = '标记为不熟练，汇总至首页薄弱清单';
     btnWeak.innerHTML = `${ICON_FLAG}<span>不熟练</span>`;
 
     const btnSlash = document.createElement('button');
     btnSlash.type = 'button';
     btnSlash.className = 'kp-btn kp-btn-slash';
     btnSlash.setAttribute('aria-pressed', 'false');
-    btnSlash.title = '熟练已掌握，斩除隐藏以聚焦重点';
+    btnSlash.title = '熟练已掌握，淡化字迹以聚焦重点';
     btnSlash.innerHTML = `${ICON_SLASH}<span>斩</span>`;
 
-    actions.append(btnPeek, btnWeak, btnSlash);
-    el.append(actions);
+    btnWeak.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); onToggle(item, 'weak'); });
+    btnSlash.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); onToggle(item, 'mastered'); });
+    actions.append(btnWeak, btnSlash);
+    return { actions, btnWeak, btnSlash };
+  };
 
-    const kp = {
+  // 1. Collect Section Headings (h1..h4, p.kp-point-p)
+  for (let i = 0; i < articleChildren.length; i++) {
+    const rank = childRanks[i];
+    if (!rank) continue;
+    const el = articleChildren[i];
+    const title = cleanKpTitle(fastText(el));
+    if (!title || SKIP_EXACT.has(title) || SKIP_RE.test(title)) continue;
+
+    let endIdx = articleChildren.length;
+    for (let j = i + 1; j < articleChildren.length; j++) {
+      if (childRanks[j] > 0 && childRanks[j] <= rank) { endIdx = j; break; }
+    }
+    while (endIdx > i + 1 && articleChildren[endIdx - 1].tagName === 'HR') endIdx--;
+
+    const id = allocKey(`kp-${rank}:${fnv1a(title.toLowerCase())}`);
+    const domId = el.id || `kp-sec-${i}`;
+    if (!el.id) el.id = domId;
+
+    if (rank === 5) el.classList.add('kp-point-p');
+    el.classList.add('kp-head');
+    el.dataset.kpId = id;
+
+    const textWrap = document.createElement('span');
+    textWrap.className = 'kp-heading-text';
+    while (el.firstChild) textWrap.append(el.firstChild);
+    el.append(textWrap);
+
+    const sec = {
+      kind: 'section',
       id,
       domId,
       rank,
@@ -274,61 +281,307 @@
       el,
       startIdx: i,
       endIdx,
-      ancestorNodes,
-      parentKp: null,
-      btnPeek,
-      btnWeak,
-      btnSlash
+      ancestorNodes: findAncestors(i),
+      parentSection: null,
+      btnWeak: null,
+      btnSlash: null
     };
-    kps.push(kp);
-    kpById.set(id, kp);
-    kpByDomId.set(domId, kp);
+    const ctrls = makeInlineButtons(sec, (it, st) => toggleItemState(it, st));
+    sec.btnWeak = ctrls.btnWeak;
+    sec.btnSlash = ctrls.btnSlash;
+    el.append(ctrls.actions);
+
+    sections.push(sec);
+    itemById.set(id, sec);
+    sectionByDomId.set(domId, sec);
   }
 
-  // Link parentKp relationships
-  for (let i = 0; i < kps.length; i++) {
+  for (let i = 0; i < sections.length; i++) {
     for (let j = i - 1; j >= 0; j--) {
-      if (kps[j].rank < kps[i].rank && kps[j].endIdx > kps[i].startIdx) {
-        kps[i].parentKp = kps[j];
+      if (sections[j].rank < sections[i].rank && sections[j].endIdx > sections[i].startIdx) {
+        sections[i].parentSection = sections[j];
         break;
       }
     }
   }
 
-  // Refresh stored titles & domIds for existing marks in case headings shifted slightly
+  // 2. Collect Fine-Grained Atomic Knowledge Items (callout, leaf li, li-lead, standalone p, tbody tr)
+  let atomSeq = 0;
+  const registerAtom = (kind, el, topIdx, rawSnippet, parentLi) => {
+    const clean = cleanKpTitle(rawSnippet);
+    if (!clean || clean.length < 4) return null;
+    const enclosingSections = sections.filter(s => topIdx > s.startIdx && topIdx < s.endIdx);
+    const nearestSec = enclosingSections.at(-1) || null;
+    const secPrefix = nearestSec ? nearestSec.title.slice(0, 22) : '';
+    const snippet = clean.slice(0, 56);
+    const id = allocKey(`ka-${kind}:${fnv1a((secPrefix + '|' + clean.slice(0, 44)).toLowerCase())}`);
+    const domId = el.id || `kp-atom-${++atomSeq}`;
+    if (!el.id) el.id = domId;
+    const displayTitle = secPrefix && !snippet.startsWith(secPrefix.slice(0, 8))
+      ? `${secPrefix} · ${snippet}`.slice(0, 78)
+      : clean.slice(0, 78);
+
+    el.classList.add('kp-atom');
+    el.dataset.kpId = id;
+    const atom = {
+      kind,
+      id,
+      domId,
+      title: displayTitle,
+      shortText: snippet,
+      el,
+      topIdx,
+      parentLi: parentLi || null,
+      enclosingSections,
+      ancestorNodes: findAncestors(topIdx),
+      btnWeak: null,
+      btnSlash: null
+    };
+    atoms.push(atom);
+    itemById.set(id, atom);
+    atomByEl.set(el, atom);
+    return atom;
+  };
+
+  for (let i = 0; i < articleChildren.length; i++) {
+    if (childRanks[i] > 0) continue;
+    const el = articleChildren[i];
+    const tag = el.tagName;
+
+    if (tag === 'DETAILS' && el.classList.contains('callout')) {
+      const summary = el.querySelector(':scope > summary');
+      const titleEl = summary?.querySelector('.callout-title');
+      const txt = fastText(titleEl || summary);
+      const atom = registerAtom('callout', el, i, txt, null);
+      if (atom && summary) {
+        const ctrls = makeInlineButtons(atom, (it, st) => toggleItemState(it, st));
+        atom.btnWeak = ctrls.btnWeak;
+        atom.btnSlash = ctrls.btnSlash;
+        const chev = summary.querySelector('.chevron');
+        if (chev) summary.insertBefore(ctrls.actions, chev);
+        else summary.append(ctrls.actions);
+      }
+      continue;
+    }
+
+    if (tag === 'P') {
+      const txt = fastText(el);
+      const nextTag = articleChildren[i + 1]?.tagName;
+      const isShortIntro = txt.length <= 28 && /[：:]$/.test(txt) && (nextTag === 'UL' || nextTag === 'OL' || articleChildren[i + 1]?.classList.contains('table-block'));
+      if (txt.length >= 10 && !isShortIntro) {
+        registerAtom('p', el, i, txt, null);
+      }
+      continue;
+    }
+
+    if (tag === 'UL' || tag === 'OL') {
+      if (el.classList.contains('contains-task-list')) continue;
+      const walkList = (listEl, outerParentLi) => {
+        for (const li of listEl.children) {
+          if (li.tagName !== 'LI' || li.classList.contains('task-list-item')) continue;
+          const nestedLists = [...li.children].filter(c => c.tagName === 'UL' || c.tagName === 'OL');
+          if (nestedLists.length === 0) {
+            const txt = fastText(li);
+            if (txt.length >= 4) registerAtom('li', li, i, txt, outerParentLi);
+          } else {
+            // Separate leading content from nested sub-lists so parent & sub-items never conflict in opacity
+            const leadNodes = [];
+            for (const c of [...li.childNodes]) {
+              if (c.nodeType === 1 && (c.tagName === 'UL' || c.tagName === 'OL')) break;
+              leadNodes.push(c);
+            }
+            const groupAtoms = [];
+            if (leadNodes.length) {
+              const probe = document.createElement('div');
+              leadNodes.forEach(n => probe.append(n));
+              const leadTxt = fastText(probe);
+              if (leadTxt.length >= 18) {
+                probe.className = 'kp-li-lead';
+                li.insertBefore(probe, li.firstChild);
+                const leadAtom = registerAtom('li-lead', probe, i, leadTxt, li);
+                if (leadAtom) groupAtoms.push(leadAtom);
+              } else {
+                const lbl = document.createElement('span');
+                lbl.className = 'kp-li-label';
+                while (probe.firstChild) lbl.append(probe.firstChild);
+                li.insertBefore(lbl, li.firstChild);
+              }
+            }
+            const beforeCount = atoms.length;
+            nestedLists.forEach(nl => walkList(nl, li));
+            for (let k = beforeCount; k < atoms.length; k++) groupAtoms.push(atoms[k]);
+            parentLiGroups.push({ li, topIdx: i, childAtoms: groupAtoms });
+          }
+        }
+      };
+      walkList(el, null);
+      continue;
+    }
+
+    if (el.classList.contains('table-block')) {
+      const rows = [...el.querySelectorAll('tbody > tr')];
+      rows.forEach(tr => {
+        const cells = [...tr.children].slice(0, 2).map(td => fastText(td)).filter(Boolean);
+        const txt = cells.join(' · ') || fastText(tr);
+        if (txt.length >= 4) registerAtom('tr', tr, i, txt, null);
+      });
+    }
+  }
+
+  // Refresh stored titles/domIds for existing persisted marks
   let migrated = false;
-  for (const kp of kps) {
-    const rec = state.kp[kp.id];
-    if (rec && (rec.h !== kp.domId || rec.t !== kp.title)) {
-      rec.h = kp.domId;
-      rec.t = kp.title;
+  for (const [id, item] of itemById.entries()) {
+    const rec = state.kp[id];
+    if (rec && (rec.h !== item.domId || rec.t !== item.title)) {
+      rec.h = item.domId;
+      rec.t = item.title;
       migrated = true;
     }
   }
   if (migrated) persist();
 
-  let kpView = urlParams.get('filter') === 'weak'
-    ? 'weak'
-    : (globalPrefs.kpView === 'all' ? 'all' : 'focus');
+  const normalizeView = v => (v === 'hide' || v === 'weak' || v === 'dim') ? v : 'dim';
+  let kpView = urlParams.get('filter') === 'weak' ? 'weak' : normalizeView(globalPrefs.kpView);
+  let rapidMode = false;
 
-  // Build Focus Bar above #article & mini switchers in TOC sidebar/dialog
+  /* ==================== Shared Floating Micro-Toolbar for Fine-Grained Items ==================== */
+  const floatBar = document.createElement('div');
+  floatBar.className = 'kp-float-bar';
+  floatBar.setAttribute('role', 'toolbar');
+  floatBar.setAttribute('aria-label', '考点操作');
+  floatBar.hidden = true;
+  floatBar.innerHTML = `
+    <button type="button" class="kp-btn kp-btn-weak" data-float-act="weak" aria-pressed="false">${ICON_FLAG}<span>不熟练</span></button>
+    <span class="kp-float-sep" aria-hidden="true"></span>
+    <button type="button" class="kp-btn kp-btn-slash" data-float-act="mastered" aria-pressed="false">${ICON_SLASH}<span>斩</span></button>
+  `;
+  document.body.append(floatBar);
+
+  let hoveredAtom = null;
+  let floatHideTimer = 0;
+  let floatShownAt = 0;
+
+  const getDirectStatus = item => {
+    const rec = state.kp[item.id];
+    return rec && (rec.s === 'mastered' || rec.s === 'weak') ? rec.s : '';
+  };
+
+  const hideFloatBar = () => {
+    clearTimeout(floatHideTimer);
+    if (hoveredAtom) hoveredAtom.el.classList.remove('kp-atom-hover');
+    hoveredAtom = null;
+    floatBar.hidden = true;
+  };
+
+  const syncFloatBarButtons = atom => {
+    const st = getDirectStatus(atom);
+    const effDim = atom.el.classList.contains('kp-dimmed');
+    const bW = floatBar.querySelector('[data-float-act="weak"]');
+    const bS = floatBar.querySelector('[data-float-act="mastered"]');
+    bW.setAttribute('aria-pressed', String(st === 'weak'));
+    bS.setAttribute('aria-pressed', String(st === 'mastered'));
+    bS.querySelector('span').textContent = (st === 'mastered' || effDim) ? '恢复' : '斩';
+  };
+
+  const showFloatBar = atom => {
+    if (!atom || atom.kind === 'callout' || atom.el.classList.contains('kp-hidden')) return;
+    clearTimeout(floatHideTimer);
+    const switching = hoveredAtom !== atom || floatBar.hidden;
+    if (hoveredAtom && hoveredAtom !== atom) hoveredAtom.el.classList.remove('kp-atom-hover');
+    hoveredAtom = atom;
+    atom.el.classList.add('kp-atom-hover');
+    syncFloatBarButtons(atom);
+    floatBar.hidden = false;
+    if (switching) floatShownAt = Date.now();
+
+    const rect = atom.el.getBoundingClientRect();
+    const scrollWrap = atom.kind === 'tr' ? atom.el.closest('.table-scroll') : null;
+    const rightBound = scrollWrap ? Math.min(rect.right, scrollWrap.getBoundingClientRect().right) : rect.right;
+    const bw = floatBar.offsetWidth || 136;
+    const bh = floatBar.offsetHeight || 36;
+    const vw = window.innerWidth;
+    let top = rect.top - bh - 4;
+    if (top < 64) top = Math.max(64, rect.top + 3);
+    let left = Math.min(vw - bw - 10, rightBound - bw - 2);
+    if (left < 10) left = 10;
+    floatBar.style.top = `${Math.round(top)}px`;
+    floatBar.style.left = `${Math.round(left)}px`;
+  };
+
+  floatBar.addEventListener('pointerenter', () => clearTimeout(floatHideTimer));
+  floatBar.addEventListener('pointerleave', () => {
+    floatHideTimer = setTimeout(hideFloatBar, 160);
+  });
+  floatBar.addEventListener('click', e => {
+    const btn = e.target.closest('[data-float-act]');
+    if (!btn || !hoveredAtom) return;
+    e.stopPropagation();
+    const act = btn.dataset.floatAct;
+    const targetAtom = hoveredAtom;
+    toggleItemState(targetAtom, act);
+    if (kpView === 'hide' || kpView === 'weak') hideFloatBar();
+    else syncFloatBarButtons(targetAtom);
+  });
+
+  if (article) {
+    article.addEventListener('pointerover', e => {
+      if (e.pointerType === 'touch' || rapidMode || window.innerWidth <= 900) return;
+      const el = e.target.closest('.kp-atom:not(.callout)');
+      if (!el) return;
+      const atom = atomByEl.get(el);
+      if (atom) showFloatBar(atom);
+    });
+    article.addEventListener('pointerout', e => {
+      if (e.pointerType === 'touch' || window.innerWidth <= 900) return;
+      const related = e.relatedTarget;
+      if (related && (related.closest?.('.kp-float-bar') || related.closest?.('.kp-atom:not(.callout)') === hoveredAtom?.el)) return;
+      clearTimeout(floatHideTimer);
+      floatHideTimer = setTimeout(hideFloatBar, 180);
+    });
+    article.addEventListener('click', e => {
+      if (e.target.closest('a,button,summary,input,label,.image-button,.kp-actions')) return;
+      const el = e.target.closest('.kp-atom:not(.callout)');
+      if (!el) {
+        if (!floatBar.hidden) hideFloatBar();
+        return;
+      }
+      const atom = atomByEl.get(el);
+      if (!atom) return;
+      if (rapidMode) {
+        toggleItemState(atom, 'mastered');
+        return;
+      }
+      if (window.matchMedia('(hover: none)').matches || window.innerWidth <= 900) {
+        if (hoveredAtom === atom && !floatBar.hidden && Date.now() - floatShownAt > 320) hideFloatBar();
+        else showFloatBar(atom);
+      }
+    });
+  }
+  document.addEventListener('click', e => {
+    if (!floatBar.hidden && !e.target.closest('.kp-float-bar,.kp-atom')) hideFloatBar();
+  });
+  window.addEventListener('scroll', () => { if (!floatBar.hidden) hideFloatBar(); }, { passive: true });
+
+  /* ==================== Focus Bar & Mini TOC Switch ==================== */
   let focusBar = null;
   let emptyBanner = null;
   let topbarKpBtn = null;
   const kpViewButtons = [];
+  const totalUnits = sections.length + atoms.length;
 
-  if (kps.length > 0 && article) {
+  if (totalUnits > 0 && article) {
     focusBar = document.createElement('section');
     focusBar.className = 'kp-focus-bar';
     focusBar.setAttribute('aria-label', '考点掌握筛选');
     focusBar.innerHTML = `
       <div class="kp-seg" role="group" aria-label="切换考点视图">
-        <button type="button" data-kp-view="focus" aria-pressed="false">专注未斩</button>
-        <button type="button" data-kp-view="all" aria-pressed="false">全部考点</button>
+        <button type="button" data-kp-view="dim" aria-pressed="false">淡化已斩</button>
+        <button type="button" data-kp-view="hide" aria-pressed="false">隐藏已斩</button>
         <button type="button" data-kp-view="weak" aria-pressed="false">只看不熟练</button>
       </div>
       <div class="kp-bar-meta">
         <span id="kp-stat-text"></span>
+        <button type="button" class="kp-rapid-btn" id="kp-rapid-toggle" aria-pressed="false" title="开启后直接轻点任意要点、例题或表格行即可快速斩除淡化">点按快斩</button>
         <button type="button" class="kp-reset-btn" id="kp-restore-all" hidden>恢复已斩</button>
       </div>
       <div class="kp-progress-track" aria-hidden="true"><div class="kp-progress-fill" id="kp-progress-fill"></div></div>
@@ -340,15 +593,14 @@
     emptyBanner.hidden = true;
     article.parentElement.insertBefore(emptyBanner, article);
 
-    // Mini view switch inside desktop sidebar & mobile TOC dialog
     const makeMiniSwitch = () => {
       const sw = document.createElement('div');
       sw.className = 'sidebar-kp-switch';
       sw.setAttribute('role', 'group');
       sw.setAttribute('aria-label', '快捷切换视图');
       sw.innerHTML = `
-        <button type="button" data-kp-view="focus" aria-pressed="false">未斩</button>
-        <button type="button" data-kp-view="all" aria-pressed="false">全部</button>
+        <button type="button" data-kp-view="dim" aria-pressed="false">淡化</button>
+        <button type="button" data-kp-view="hide" aria-pressed="false">隐藏</button>
         <button type="button" data-kp-view="weak" aria-pressed="false">不熟练</button>
       `;
       return sw;
@@ -358,7 +610,6 @@
     const tocDlgHeading = $('#toc-dialog .dialog-heading');
     if (tocDlgHeading) tocDlgHeading.after(makeMiniSwitch());
 
-    // Compact live indicator in sticky topbar
     const progressLabel = $('.progress-label');
     if (progressLabel) {
       topbarKpBtn = document.createElement('button');
@@ -374,26 +625,31 @@
 
     kpViewButtons.push(...$$('[data-kp-view]'));
     kpViewButtons.forEach(btn => {
-      btn.addEventListener('click', () => {
-        setKpView(btn.dataset.kpView, true);
-      });
+      btn.addEventListener('click', () => setKpView(btn.dataset.kpView, true));
+    });
+
+    $('#kp-rapid-toggle').addEventListener('click', () => {
+      rapidMode = !rapidMode;
+      document.documentElement.classList.toggle('kp-rapid-mode', rapidMode);
+      $('#kp-rapid-toggle').setAttribute('aria-pressed', String(rapidMode));
+      hideFloatBar();
+      toast(rapidMode ? '已开启「点按快斩」：直接点击任意条目或表格行即可淡化/恢复' : '已退出点按快斩模式');
     });
 
     $('#kp-restore-all').addEventListener('click', () => {
       const prevSlashed = {};
       let count = 0;
-      for (const kp of kps) {
-        if (state.kp[kp.id]?.s === 'mastered') {
-          prevSlashed[kp.id] = { ...state.kp[kp.id] };
-          delete state.kp[kp.id];
+      for (const [id, rec] of Object.entries(state.kp)) {
+        if (rec?.s === 'mastered') {
+          prevSlashed[id] = { ...rec };
+          delete state.kp[id];
           count++;
         }
       }
       if (!count) return;
-      tempExpanded.clear();
       persist();
       reconcileKp();
-      toast(`已恢复本章 ${count} 处已斩考点`, () => {
+      toast(`已恢复本章 ${count} 处已斩标记`, () => {
         Object.assign(state.kp, prevSlashed);
         persist();
         reconcileKp();
@@ -401,199 +657,288 @@
     });
   }
 
-  function getKpStatus(kp) {
-    const rec = state.kp[kp.id];
-    return rec && (rec.s === 'mastered' || rec.s === 'weak') ? rec.s : '';
-  }
-
-  function isCoveredByMasteredAncestor(kp) {
-    let cur = kp.parentKp;
-    while (cur) {
-      if (getKpStatus(cur) === 'mastered' && !tempExpanded.has(cur.id)) return true;
-      cur = cur.parentKp;
-    }
-    return false;
-  }
-
   function setKpView(nextView, savePref) {
-    kpView = ['focus', 'all', 'weak'].includes(nextView) ? nextView : 'focus';
-    if (savePref && (kpView === 'focus' || kpView === 'all')) {
+    kpView = normalizeView(nextView);
+    if (savePref && (kpView === 'dim' || kpView === 'hide')) {
       globalPrefs.kpView = kpView;
       persistPrefs();
     }
+    hideFloatBar();
     reconcileKp();
     updateProgress();
   }
 
-  function toggleKpState(kp, targetState) {
-    const prev = state.kp[kp.id] ? { ...state.kp[kp.id] } : null;
+  function toggleItemState(item, targetState) {
+    const prev = state.kp[item.id] ? { ...state.kp[item.id] } : null;
     const curStatus = prev?.s || '';
+
+    // If user clicks "恢复" on an atom that is only dimmed via a slashed parent section, un-dim isn't enough unless we clear parent or mark explicitly
+    if (targetState === 'mastered' && curStatus !== 'mastered' && item.kind !== 'section' && item.el.classList.contains('kp-dimmed')) {
+      // Un-slash the nearest mastered enclosing section so user isn't stuck
+      const mSec = [...item.enclosingSections].reverse().find(s => getDirectStatus(s) === 'mastered');
+      if (mSec) {
+        const prevSec = { ...state.kp[mSec.id] };
+        delete state.kp[mSec.id];
+        persist();
+        reconcileKp();
+        toast(`已恢复所在小节「${mSec.title.slice(0, 18)}」`, () => {
+          state.kp[mSec.id] = prevSec;
+          persist();
+          reconcileKp();
+        });
+        return;
+      }
+    }
+
     if (curStatus === targetState) {
-      delete state.kp[kp.id];
-      tempExpanded.delete(kp.id);
+      delete state.kp[item.id];
     } else {
-      state.kp[kp.id] = { s: targetState, t: kp.title, h: kp.domId, u: Date.now() };
-      tempExpanded.delete(kp.id);
+      state.kp[item.id] = { s: targetState, t: item.title, h: item.domId, u: Date.now() };
+      if (targetState === 'mastered' && item.kind === 'callout' && kpView === 'dim') {
+        item.el.open = false;
+      }
     }
     persist();
     reconcileKp();
     updateProgress();
 
-    const nextStatus = getKpStatus(kp);
-    const shortName = kp.title.length > 22 ? kp.title.slice(0, 22) + '…' : kp.title;
+    const nextStatus = getDirectStatus(item);
+    const shortName = (item.shortText || item.title).slice(0, 22) + ((item.shortText || item.title).length > 22 ? '…' : '');
     const undoFn = () => {
-      if (prev) state.kp[kp.id] = prev;
-      else delete state.kp[kp.id];
-      tempExpanded.delete(kp.id);
+      if (prev) state.kp[item.id] = prev;
+      else delete state.kp[item.id];
       persist();
       reconcileKp();
       updateProgress();
     };
     if (nextStatus === 'mastered') {
       const msg = curStatus === 'weak'
-        ? `已攻克并斩除「${shortName}」`
-        : kpView === 'focus'
+        ? `已攻克并淡化「${shortName}」`
+        : kpView === 'hide'
           ? `已斩并隐藏「${shortName}」`
-          : `已斩并折叠「${shortName}」`;
+          : `已斩并淡化「${shortName}」`;
       toast(msg, undoFn);
     } else if (nextStatus === 'weak') {
-      toast(`已标为不熟练「${shortName}」，同步至薄弱清单`, undoFn);
+      toast(`已标为不熟练「${shortName}」`, undoFn);
     } else {
-      toast(curStatus === 'mastered' ? `已恢复显示「${shortName}」` : `已取消不熟练「${shortName}」`, undoFn);
+      toast(curStatus === 'mastered' ? `已恢复清晰显示「${shortName}」` : `已取消不熟练「${shortName}」`, undoFn);
     }
   }
 
-  for (const kp of kps) {
-    kp.btnWeak.addEventListener('click', e => {
-      e.stopPropagation();
-      toggleKpState(kp, 'weak');
-    });
-    kp.btnSlash.addEventListener('click', e => {
-      e.stopPropagation();
-      toggleKpState(kp, 'mastered');
-    });
-    kp.btnPeek.addEventListener('click', e => {
-      e.stopPropagation();
-      if (tempExpanded.has(kp.id)) tempExpanded.delete(kp.id);
-      else tempExpanded.add(kp.id);
-      reconcileKp();
-      updateProgress();
-    });
+  function isSectionCoveredByMasteredParent(sec) {
+    let cur = sec.parentSection;
+    while (cur) {
+      if (getDirectStatus(cur) === 'mastered') return true;
+      cur = cur.parentSection;
+    }
+    return false;
   }
 
   function reconcileKp() {
-    if (!kps.length) return;
+    if (!totalUnits) return;
 
-    // 1. Reset classes on all direct children of #article
-    const n = articleChildren.length;
-    const hiddenMask = new Uint8Array(n);
-    const weakBodyMask = new Uint8Array(n);
-
-    for (let i = 0; i < n; i++) {
-      articleChildren[i].classList.remove('kp-hidden', 'kp-body-weak', 'kp-context-ancestor');
+    // 1. Clean all transient state classes
+    for (const el of articleChildren) {
+      el.classList.remove('kp-hidden', 'kp-dimmed', 'kp-body-weak', 'kp-context-ancestor');
+    }
+    for (const a of atoms) {
+      a.el.classList.remove('kp-hidden', 'kp-dimmed');
+      const st = getDirectStatus(a);
+      if (st) a.el.dataset.kpState = st;
+      else delete a.el.dataset.kpState;
+      if (a.btnWeak && a.btnSlash) {
+        a.btnWeak.setAttribute('aria-pressed', String(st === 'weak'));
+        a.btnSlash.setAttribute('aria-pressed', String(st === 'mastered'));
+        a.btnSlash.querySelector('span').textContent = st === 'mastered' ? '恢复' : '斩';
+      }
+    }
+    for (const g of parentLiGroups) {
+      g.li.classList.remove('kp-hidden', 'kp-li-group-dim');
     }
 
     let directSlashed = 0;
     let directWeak = 0;
-    let coveredCount = 0;
+    let effectiveMasteredAtoms = 0;
 
-    for (const kp of kps) {
-      const st = getKpStatus(kp);
-      const isMastered = st === 'mastered';
-      const isWeak = st === 'weak';
-      const isExpanded = tempExpanded.has(kp.id);
+    // Sync section buttons & counts
+    for (const sec of sections) {
+      const st = getDirectStatus(sec);
+      if (st === 'mastered') directSlashed++;
+      if (st === 'weak') directWeak++;
+      if (st) sec.el.dataset.kpState = st;
+      else delete sec.el.dataset.kpState;
+      sec.btnWeak.setAttribute('aria-pressed', String(st === 'weak'));
+      sec.btnSlash.setAttribute('aria-pressed', String(st === 'mastered'));
+      sec.btnSlash.querySelector('span').textContent = st === 'mastered' ? '恢复' : '斩';
+    }
 
-      if (isMastered) directSlashed++;
-      if (isWeak) directWeak++;
-      if (isMastered || isCoveredByMasteredAncestor(kp)) coveredCount++;
+    // Determine effective status of every atom (child explicit 'weak' ALWAYS overrides slashed parent!)
+    const atomEff = new Map();
+    for (const a of atoms) {
+      const st = getDirectStatus(a);
+      if (st === 'mastered') directSlashed++;
+      if (st === 'weak') directWeak++;
 
-      // Sync button visual states
-      kp.el.classList.remove('kp-collapsed-bar', 'kp-temp-expanded');
-      if (st) kp.el.dataset.kpState = st;
-      else delete kp.el.dataset.kpState;
-
-      kp.btnWeak.setAttribute('aria-pressed', String(isWeak));
-      kp.btnSlash.setAttribute('aria-pressed', String(isMastered));
-      kp.btnSlash.querySelector('span').textContent = isMastered ? '恢复' : '斩';
-      kp.btnSlash.title = isMastered ? '取消已斩，恢复正常显示' : '熟练已掌握，斩除隐藏以聚焦重点';
-
-      if (isMastered) {
-        kp.btnPeek.hidden = false;
-        kp.btnPeek.querySelector('span').textContent = isExpanded ? '收起' : '展开';
-        kp.btnWeak.hidden = !isExpanded;
-        if (isExpanded) kp.el.classList.add('kp-temp-expanded');
-        else kp.el.classList.add('kp-collapsed-bar');
-      } else {
-        kp.btnPeek.hidden = true;
-        kp.btnWeak.hidden = false;
-      }
-
-      if (isWeak) {
-        for (let idx = kp.startIdx + 1; idx < kp.endIdx; idx++) {
-          weakBodyMask[idx] = 1;
+      let eff = st;
+      if (!eff) {
+        // Inherit from nearest marked enclosing section
+        for (let k = a.enclosingSections.length - 1; k >= 0; k--) {
+          const sSt = getDirectStatus(a.enclosingSections[k]);
+          if (sSt) { eff = sSt; break; }
         }
+      }
+      atomEff.set(a, eff);
+      if (eff === 'mastered') effectiveMasteredAtoms++;
+    }
+
+    // Track which sections contain any weak descendant so slashed parent never hides a weak child
+    const sectionHasWeakDescendant = new Set();
+    for (const a of atoms) {
+      if (getDirectStatus(a) === 'weak') {
+        a.enclosingSections.forEach(s => sectionHasWeakDescendant.add(s));
+      }
+    }
+    for (const s of sections) {
+      if (getDirectStatus(s) === 'weak') {
+        let p = s.parentSection;
+        while (p) { sectionHasWeakDescendant.add(p); p = p.parentSection; }
       }
     }
 
-    if (kpView === 'weak') {
-      hiddenMask.fill(1);
-      const shownAncestors = new Set();
-      const weakKps = kps.filter(kp => getKpStatus(kp) === 'weak');
-      for (const kp of weakKps) {
-        hiddenMask[kp.startIdx] = 0;
-        for (let idx = kp.startIdx + 1; idx < kp.endIdx; idx++) {
-          hiddenMask[idx] = 0;
-        }
-        for (const anc of kp.ancestorNodes) {
-          const ancIdx = articleChildren.indexOf(anc);
-          if (ancIdx >= 0 && hiddenMask[ancIdx] === 1) {
-            hiddenMask[ancIdx] = 0;
-            shownAncestors.add(anc);
+    if (kpView === 'dim') {
+      // Elegant ghost-ink dimming (zero hiding, zero layout jump!)
+      for (const sec of sections) {
+        const st = getDirectStatus(sec);
+        const effM = st === 'mastered' || (st !== 'weak' && isSectionCoveredByMasteredParent(sec));
+        if (effM) sec.el.classList.add('kp-dimmed');
+        if (st === 'weak') {
+          for (let idx = sec.startIdx + 1; idx < sec.endIdx; idx++) {
+            const node = articleChildren[idx];
+            if (!node.classList.contains('kp-head')) node.classList.add('kp-body-weak');
           }
         }
       }
-      // Hide any explicitly mastered sub-points inside a weak parent
-      for (const kp of kps) {
-        if (getKpStatus(kp) === 'mastered' && !tempExpanded.has(kp.id)) {
-          hiddenMask[kp.startIdx] = 1;
-          for (let idx = kp.startIdx + 1; idx < kp.endIdx; idx++) hiddenMask[idx] = 1;
+      // Dim individual mastered atoms (skipping any explicitly weak atom!)
+      const topHasNonMasteredAtom = new Set();
+      const topHasAnyAtom = new Set();
+      for (const a of atoms) {
+        topHasAnyAtom.add(a.topIdx);
+        const eff = atomEff.get(a);
+        if (eff === 'mastered') a.el.classList.add('kp-dimmed');
+        else topHasNonMasteredAtom.add(a.topIdx);
+      }
+      // Dim residual non-atom blocks (e.g., figures, pre, intro p) under a mastered section
+      for (const sec of sections) {
+        if (getDirectStatus(sec) !== 'mastered') continue;
+        for (let idx = sec.startIdx + 1; idx < sec.endIdx; idx++) {
+          if (childRanks[idx] > 0 || topHasAnyAtom.has(idx)) continue;
+          articleChildren[idx].classList.add('kp-dimmed');
         }
       }
-      for (const anc of shownAncestors) {
-        const ancKp = anc.dataset.kpId ? kpById.get(anc.dataset.kpId) : null;
-        if (!ancKp || getKpStatus(ancKp) !== 'weak') {
+      // Gently soften parent <li> labels when all their child atoms are dimmed
+      for (const g of parentLiGroups) {
+        if (g.childAtoms.length && g.childAtoms.every(a => atomEff.get(a) === 'mastered')) {
+          g.li.classList.add('kp-li-group-dim');
+        }
+      }
+    } else if (kpView === 'hide') {
+      // Compact sprint mode: hide mastered items while preserving any explicit weak child!
+      const topHasAnyAtom = new Set();
+      const topHasVisibleAtom = new Set();
+      for (const a of atoms) {
+        topHasAnyAtom.add(a.topIdx);
+        if (atomEff.get(a) === 'mastered') a.el.classList.add('kp-hidden');
+        else topHasVisibleAtom.add(a.topIdx);
+      }
+      for (const g of parentLiGroups) {
+        if (g.childAtoms.length && g.childAtoms.every(a => a.el.classList.contains('kp-hidden'))) {
+          g.li.classList.add('kp-hidden');
+        }
+      }
+      for (const idx of topHasAnyAtom) {
+        if (!topHasVisibleAtom.has(idx)) articleChildren[idx].classList.add('kp-hidden');
+      }
+      for (const sec of sections) {
+        const st = getDirectStatus(sec);
+        const effM = st === 'mastered' || (st !== 'weak' && isSectionCoveredByMasteredParent(sec));
+        if (effM) {
+          if (sectionHasWeakDescendant.has(sec)) {
+            sec.el.classList.add('kp-context-ancestor');
+          } else {
+            sec.el.classList.add('kp-hidden');
+          }
+          for (let idx = sec.startIdx + 1; idx < sec.endIdx; idx++) {
+            if (childRanks[idx] > 0 || topHasAnyAtom.has(idx)) continue;
+            articleChildren[idx].classList.add('kp-hidden');
+          }
+        }
+        if (st === 'weak') {
+          for (let idx = sec.startIdx + 1; idx < sec.endIdx; idx++) {
+            const node = articleChildren[idx];
+            if (!node.classList.contains('kp-head') && !node.classList.contains('kp-hidden')) {
+              node.classList.add('kp-body-weak');
+            }
+          }
+        }
+      }
+      // Clean consecutive/leading <hr>
+      let prevHr = true;
+      for (const node of articleChildren) {
+        if (node.classList.contains('kp-hidden')) continue;
+        if (node.tagName === 'HR') {
+          if (prevHr) node.classList.add('kp-hidden');
+          else prevHr = true;
+        } else prevHr = false;
+      }
+    } else if (kpView === 'weak') {
+      // Distilled exam-eve cram sheet: ONLY weak items + their table headers + slim section breadcrumbs
+      for (const el of articleChildren) el.classList.add('kp-hidden');
+      for (const a of atoms) a.el.classList.add('kp-hidden');
+      for (const g of parentLiGroups) g.li.classList.add('kp-hidden');
+
+      const revealedAncestors = new Set();
+      const revealAncestors = list => {
+        for (const anc of list) {
+          anc.classList.remove('kp-hidden');
+          revealedAncestors.add(anc);
+        }
+      };
+
+      // Reveal weak sections and their non-mastered contents
+      for (const sec of sections) {
+        if (getDirectStatus(sec) !== 'weak') continue;
+        sec.el.classList.remove('kp-hidden');
+        revealAncestors(sec.ancestorNodes);
+        for (let idx = sec.startIdx + 1; idx < sec.endIdx; idx++) {
+          articleChildren[idx].classList.remove('kp-hidden');
+        }
+        for (const a of atoms) {
+          if (a.topIdx > sec.startIdx && a.topIdx < sec.endIdx && atomEff.get(a) !== 'mastered') {
+            a.el.classList.remove('kp-hidden');
+            if (a.parentLi) a.parentLi.classList.remove('kp-hidden');
+          }
+        }
+      }
+
+      // Reveal individually marked weak atoms (even inside non-weak or slashed sections!)
+      for (const a of atoms) {
+        if (getDirectStatus(a) !== 'weak') continue;
+        articleChildren[a.topIdx].classList.remove('kp-hidden');
+        a.el.classList.remove('kp-hidden');
+        if (a.parentLi) a.parentLi.classList.remove('kp-hidden');
+        revealAncestors(a.ancestorNodes);
+      }
+
+      // Style context-only ancestor headings subtly
+      for (const anc of revealedAncestors) {
+        const ancSec = anc.dataset.kpId ? itemById.get(anc.dataset.kpId) : null;
+        if (!ancSec || getDirectStatus(ancSec) !== 'weak') {
           anc.classList.add('kp-context-ancestor');
         }
       }
-    } else {
-      // 'focus' or 'all'
-      for (const kp of kps) {
-        if (getKpStatus(kp) === 'mastered' && !tempExpanded.has(kp.id)) {
-          if (kpView === 'focus') hiddenMask[kp.startIdx] = 1;
-          for (let idx = kp.startIdx + 1; idx < kp.endIdx; idx++) {
-            hiddenMask[idx] = 1;
-          }
-        }
-      }
-      // Clean orphan <hr> immediately preceding a hidden heading or trailing consecutively
-      let prevVisibleWasHr = true;
-      for (let i = 0; i < n; i++) {
-        if (hiddenMask[i]) continue;
-        if (articleChildren[i].tagName === 'HR') {
-          if (prevVisibleWasHr) hiddenMask[i] = 1;
-          else prevVisibleWasHr = true;
-        } else {
-          prevVisibleWasHr = false;
-        }
-      }
     }
 
-    for (let i = 0; i < n; i++) {
-      if (hiddenMask[i]) articleChildren[i].classList.add('kp-hidden');
-      else if (weakBodyMask[i]) articleChildren[i].classList.add('kp-body-weak');
-    }
-
-    // 2. Sync Focus Bar & Topbar Stats
+    // 2. Sync Focus Bar, Topbar & Progress
     kpViewButtons.forEach(btn => {
       btn.setAttribute('aria-pressed', String(btn.dataset.kpView === kpView));
       if (btn.dataset.kpView === 'weak') {
@@ -604,11 +949,10 @@
       }
     });
 
-    const pct = Math.round((coveredCount / kps.length) * 100);
+    const pct = atoms.length ? Math.round((effectiveMasteredAtoms / atoms.length) * 100) : 0;
     const statEl = $('#kp-stat-text');
     if (statEl) {
-      const remaining = Math.max(0, kps.length - coveredCount);
-      statEl.innerHTML = `<span class="kp-stat-mastered">已斩 ${directSlashed}</span> · <span class="kp-stat-weak">不熟练 ${directWeak}</span> · 剩余 ${remaining}/${kps.length}`;
+      statEl.innerHTML = `<span class="kp-stat-mastered">已斩 ${directSlashed}</span> · <span class="kp-stat-weak">不熟练 ${directWeak}</span> · 进度 ${pct}%`;
     }
     const fill = $('#kp-progress-fill');
     if (fill) fill.style.width = `${pct}%`;
@@ -630,23 +974,23 @@
     // 3. Sync TOC links
     $$('.toc a').forEach(a => {
       const id = (a.getAttribute('href') || '').slice(1);
-      const kp = kpByDomId.get(id);
-      if (!kp) return;
-      const st = getKpStatus(kp);
-      a.classList.toggle('toc-is-weak', st === 'weak');
-      a.classList.toggle('toc-is-slashed', st === 'mastered' || isCoveredByMasteredAncestor(kp));
+      const sec = sectionByDomId.get(id);
+      if (!sec) return;
+      const st = getDirectStatus(sec);
+      a.classList.toggle('toc-is-weak', st === 'weak' || sectionHasWeakDescendant.has(sec));
+      a.classList.toggle('toc-is-slashed', st === 'mastered' || isSectionCoveredByMasteredParent(sec));
     });
 
     // 4. Empty states
     if (emptyBanner) {
       if (kpView === 'weak' && directWeak === 0) {
         emptyBanner.hidden = false;
-        emptyBanner.innerHTML = `<h3>本章暂无「不熟练」标记</h3><p>阅读考点时点击右侧「不熟练」按钮，即可将掌握薄弱的考点归集到这里并同步到首页薄弱清单。</p><button type="button" id="kp-back-focus">返回专注视图</button>`;
-        $('#kp-back-focus')?.addEventListener('click', () => setKpView('focus', false));
-      } else if (kpView === 'focus' && coveredCount >= kps.length && kps.length > 0) {
+        emptyBanner.innerHTML = `<h3>本章暂无「不熟练」标记</h3><p>悬停（手机端轻点）任意考点标题、要点条目、例题卡片或表格行，点击「不熟练」即可汇集到这里。</p><button type="button" id="kp-back-dim">返回淡化视图</button>`;
+        $('#kp-back-dim')?.addEventListener('click', () => setKpView('dim', false));
+      } else if (kpView === 'hide' && atoms.length > 0 && effectiveMasteredAtoms >= atoms.length && directWeak === 0) {
         emptyBanner.hidden = false;
-        emptyBanner.innerHTML = `<h3>本章全部考点已斩完</h3><p>你已经标记掌握了本章全部 ${kps.length} 个考点。随时可以切回全部视图复看或恢复。</p><button type="button" id="kp-show-all">查看全部已斩</button>`;
-        $('#kp-show-all')?.addEventListener('click', () => setKpView('all', false));
+        emptyBanner.innerHTML = `<h3>本章全部细粒度考点已斩完</h3><p>当前已隐藏所有已斩条目。随时可切回「淡化已斩」视图完整复看或恢复。</p><button type="button" id="kp-show-dim">切回淡化视图</button>`;
+        $('#kp-show-dim')?.addEventListener('click', () => setKpView('dim', false));
       } else {
         emptyBanner.hidden = true;
       }
@@ -660,31 +1004,10 @@
       if (parent.tagName === 'DETAILS') parent.open = true;
       parent = parent.parentElement;
     }
-    // Find direct child of #article containing element
-    let direct = element;
-    while (direct && direct.parentElement !== article) {
-      direct = direct.parentElement;
+    if (element.classList.contains('kp-hidden') || element.closest?.('.kp-hidden')) {
+      kpView = 'dim';
+      reconcileKp();
     }
-    if (!direct) return;
-    const idx = articleChildren.indexOf(direct);
-    if (idx === -1) return;
-
-    let changed = false;
-    for (const kp of kps) {
-      if (idx >= kp.startIdx && idx < kp.endIdx && getKpStatus(kp) === 'mastered' && !tempExpanded.has(kp.id)) {
-        tempExpanded.add(kp.id);
-        changed = true;
-      }
-    }
-    if (direct.classList.contains('kp-hidden')) {
-      if (kpView === 'weak') {
-        kpView = 'all';
-        changed = true;
-      } else if (kpView === 'focus') {
-        changed = true;
-      }
-    }
-    if (changed) reconcileKp();
   }
 
   reconcileKp();
@@ -810,7 +1133,7 @@
   }, { passive: true });
 
   $('#article').addEventListener('click', event => {
-    if (!event.target.closest('a,button,summary,input,label,.image-button')) showDock();
+    if (!event.target.closest('a,button,summary,input,label,.image-button,.kp-atom')) showDock();
   });
   window.addEventListener('resize', updateProgress);
   $('#article').addEventListener('toggle', updateProgress, true);
@@ -835,7 +1158,12 @@
     hashTarget = document.getElementById(decodeURIComponent(location.hash.slice(1)));
     if (hashTarget) {
       revealForTarget(hashTarget);
-      requestAnimationFrame(() => { hashTarget.scrollIntoView({ behavior: 'instant', block: 'start' }); updateProgress(); });
+      requestAnimationFrame(() => {
+        hashTarget.scrollIntoView({ behavior: 'instant', block: 'center' });
+        hashTarget.classList.add('mindmap-arrival');
+        setTimeout(() => hashTarget.classList.remove('mindmap-arrival'), 3200);
+        updateProgress();
+      });
     }
   }
   updateProgress();
@@ -843,11 +1171,6 @@
   if (mmFrom) {
     const resumeBtn = $('#resume');
     if (resumeBtn) resumeBtn.hidden = true;
-    if (hashTarget) {
-      hashTarget.classList.add('mindmap-arrival');
-      setTimeout(() => hashTarget.classList.remove('mindmap-arrival'), 3800);
-    }
-
     const mmKeyMatch = mmFrom.match(/^([a-z]+)-ch(\d+)-mindmap\.html$/i);
     const mmStorageKey = mmKeyMatch ? `notes-${mmKeyMatch[1].toLowerCase()}-ch${mmKeyMatch[2]}-mindmap-v1` : '';
     const readMmState = () => {
