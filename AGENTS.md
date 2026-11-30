@@ -10,7 +10,7 @@ This repository builds a static GitHub Pages study handbook hosted at subpath `/
   - `ds`: `notes/ds/复盘/*.md` -> `ds-0.html`..`ds-8.html` (`storagePrefix`: `notes-ds-ch`)
   - `math`: `notes/math/知识点与考点整理/*.md` -> `math-0.html`..`math-15.html` (`storagePrefix`: `notes-math-ch`)
   - `linear`: `notes/linear/*.md` -> `linear-0.html`..`linear-5.html` (`storagePrefix`: `notes-linear-ch`)
-- **App shell frontend**: `public/index.html`, `public/english.html`, `public/notes.html`, `public/method.html`, and `public/study/`.
+- **App shell frontend**: `public/index.html`, `public/notes.html`, and `public/study/`.
 - **Reader shell templates & build pipeline**: `tools/build-all.cjs`, `tools/build-note.cjs`, `tools/render-mermaid.cjs`, `tools/upgrade-readers-and-index.cjs`, `tools/reader.css`, `tools/reader.js`, `tools/highlights.css`, `tools/sidebar.css`, `tools/sidebar.js`.
 
 ## Build & Deployment Rules

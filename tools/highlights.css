@@ -1,11 +1,11 @@
 /* Preserve the author's emphasis and harmonize hierarchy across all themes. */
 :root {
-  --note-emphasis: #165a78;
-  --note-priority: #a13b25;
+  --note-emphasis: #1e4fd0;
+  --note-priority: #b91c1c;
 }
 html[data-theme="focus"] {
-  --note-emphasis: #283c47;
-  --note-priority: #8f3c29;
+  --note-emphasis: #2c5545;
+  --note-priority: #9a3412;
 }
 html[data-theme="mono"] {
   --note-emphasis: #000000;
@@ -13,15 +13,15 @@ html[data-theme="mono"] {
 }
 html[data-theme="glass"] {
   --note-emphasis: #4de0ba;
-  --note-priority: #f28482;
+  --note-priority: #f68d7b;
 }
 html[data-theme="momo"] {
-  --note-emphasis: #0d7d67;
-  --note-priority: #d96226;
+  --note-emphasis: #0c7c66;
+  --note-priority: #c2410c;
 }
 html[data-theme="dark"] {
-  --note-emphasis: #7fc0d6;
-  --note-priority: #f2a88d;
+  --note-emphasis: #7dd3fc;
+  --note-priority: #fb923c;
 }
 .article strong {
   color: var(--note-emphasis);
@@ -30,6 +30,9 @@ html[data-theme="dark"] {
 .article :is(h1, h2, h3, h4) strong {
   color: inherit;
   font-weight: inherit;
+}
+.article p.kp-point-p > .kp-heading-text > strong:first-child {
+  color: var(--ink);
 }
 .article strong em,
 .article em strong,

@@ -4,24 +4,18 @@
   const ALL_THEMES = ['paper', 'focus', 'mono', 'glass', 'momo', 'light', 'dark'];
   const WALLPAPERS = ['lake', 'coast', 'forest'];
   const THEME_COLORS = {
-    paper: '#f5f3ed',
+    paper: '#f6f7f9',
     focus: '#f4f1ea',
     mono: '#ffffff',
     glass: '#0d141e',
-    momo: '#f1f6f5',
+    momo: '#f0f6f5',
     light: '#ffffff',
-    dark: '#17211b'
+    dark: '#0e1520'
   };
   function applyEarlyTheme() {
     let p = {};
     try { p = JSON.parse(localStorage.getItem('personal-notes-reader-prefs') || '{}') || {}; } catch {}
     let t = ALL_THEMES.includes(p.theme) ? p.theme : '';
-    if (!t) {
-      try {
-        const e = JSON.parse(localStorage.getItem('personal-study-english-v1') || 'null');
-        if (e && e.theme === 'dark') t = 'dark';
-      } catch {}
-    }
     if (!t) t = 'paper';
     const w = WALLPAPERS.includes(p.wallpaper) ? p.wallpaper : 'lake';
     const root = document.documentElement;
@@ -37,7 +31,7 @@
     try { collapsed = localStorage.getItem('personal-notes-sidebar-collapsed') === '1'; } catch {}
     root.classList.toggle('sidebar-collapsed', collapsed);
     const mc = document.querySelector('meta[name="theme-color"]');
-    if (mc) mc.content = THEME_COLORS[t] || '#f5f3ed';
+    if (mc) mc.content = THEME_COLORS[t] || '#f6f7f9';
     if (t === 'glass' && document.head && !document.querySelector(`link[data-wp-preload="${w}"]`)) {
       const l = document.createElement('link');
       l.rel = 'preload';

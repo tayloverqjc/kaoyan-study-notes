@@ -12,22 +12,22 @@
   const DAY_THEMES = ['paper', 'focus', 'mono', 'glass', 'momo', 'light'];
   const WALLPAPERS = ['lake', 'coast', 'forest'];
   const THEME_LABELS = {
-    paper: '暖纸',
-    focus: '专注',
+    paper: '素墨',
+    focus: '暖纸',
     mono: '黑白',
     glass: '暮光',
-    momo: '墨墨',
+    momo: '青瓷',
     light: '纯白',
     dark: '夜读'
   };
   const THEMES = [
-    { id: 'paper', label: '暖纸书' },
-    { id: 'focus', label: '专注精读' },
-    { id: 'mono', label: '极简黑白' },
+    { id: 'paper', label: '素墨研纸' },
+    { id: 'focus', label: '暖纸精读' },
+    { id: 'mono', label: '瑞士黑白' },
     { id: 'glass', label: '暮光玻璃' },
-    { id: 'momo', label: '墨墨护眼' },
-    { id: 'light', label: '纯白' },
-    { id: 'dark', label: '夜读' }
+    { id: 'momo', label: '青瓷护眼' },
+    { id: 'light', label: '极净纯白' },
+    { id: 'dark', label: '深海夜读' }
   ];
   const WP_OPTIONS = [
     { id: 'lake', label: '雪山暮色' },
@@ -35,13 +35,13 @@
     { id: 'forest', label: '松林晨雾' }
   ];
   const THEME_COLORS = {
-    paper: '#f5f3ed',
+    paper: '#f6f7f9',
     focus: '#f4f1ea',
     mono: '#ffffff',
     glass: '#0d141e',
-    momo: '#f1f6f5',
+    momo: '#f0f6f5',
     light: '#ffffff',
-    dark: '#141c18'
+    dark: '#0e1520'
   };
 
   const TREE = cfg.tree;

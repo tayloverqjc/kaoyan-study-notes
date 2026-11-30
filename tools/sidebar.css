@@ -2,17 +2,17 @@
 .sidebar-toggle { display: none; }
 @media (min-width: 761px) {
   .sidebar-heading { align-items: center; }
-  .sidebar-heading small { display: none; }
   .sidebar-toggle {
     align-items: center;
     justify-content: center;
-    width: 40px;
-    height: 40px;
+    width: 36px;
+    height: 36px;
     flex: none;
     padding: 0;
     border: 1px solid transparent;
-    border-radius: 7px;
+    border-radius: 8px;
     color: var(--muted);
+    transition: background-color 150ms ease, color 150ms ease;
   }
   .sidebar-toggle:hover { color: var(--accent); background: var(--accent-soft); }
   .sidebar-heading .sidebar-toggle { display: inline-flex; }
@@ -21,6 +21,7 @@
   html.sidebar-collapsed .layout { display: block; }
   html.sidebar-collapsed .sidebar { display: none; }
   html.sidebar-collapsed .layout main { margin-left: auto; margin-right: auto; }
-  html.sidebar-collapsed .reader-dock { left: 50%; }
+  html.sidebar-collapsed .reader-dock,
+  html.sidebar-collapsed .toast { left: 50%; }
 }
 @media print { .sidebar-toggle { display: none !important; } }

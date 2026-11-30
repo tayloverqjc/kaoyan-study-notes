@@ -58,8 +58,11 @@ function upgradeShell(filePath, subject, chapter, chapters, index) {
   const keyPrefix = subject.key === 'os' ? 'os-reader-v1-ch' : `notes-${subject.key}-ch`;
 
   html = html.replace(/img-src data:;/g, "img-src 'self' data:;");
+  if (!html.includes('rel="icon"')) {
+    html = html.replace(/<title>/, () => `<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231e4fd0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M4 5.5A2.5 2.5 0 0 1 6.5 3H12v18H6.5A2.5 2.5 0 0 1 4 18.5v-13Z'/><path d='M20 5.5A2.5 2.5 0 0 0 17.5 3H12v18h5.5a2.5 2.5 0 0 0 2.5-2.5v-13Z'/></svg>">\n<title>`);
+  }
   if (!html.includes('study/theme-boot.js')) {
-    html = html.replace(/<style>/, () => '<script src="study/theme-boot.js?v=1"></script>\n<style>');
+    html = html.replace(/<style>/, () => '<script src="study/theme-boot.js?v=2"></script>\n<style>');
   }
 
   html = html.replace(/<style>([\s\S]*?)<\/style>/, (_, inner) => {
@@ -72,11 +75,10 @@ function upgradeShell(filePath, subject, chapter, chapters, index) {
   html = html.replace(/<style id="sidebar-style">[\s\S]*?<\/style>/, () => `<style id="sidebar-style">${sidebarCss}</style>`);
   html = html.replace(/<body data-chapter="(\d+)"(?:\s+data-chapter-label="([^"]*)")?>/, (_, ch, existingLabel) => `<body data-chapter="${ch}" data-chapter-label="${escape(existingLabel || chapterLabel)}">`);
   html = html.replace(/<i><\/i><span>0 幅插图<\/span>/g, '');
-  html = html.replace(/<p class="reading-tip">[^<]*<\/p>/, () => '<p class="reading-tip">表格可左右滑动 · 思考模型可展开 · 上滑呼出工具栏</p>');
   html = html.replace(/<nav class="toc">[\s\S]*?<\/nav>/, () => `<nav class="toc">${tocHtml}</nav>`);
   html = html.replace(/<nav class="toc dialog-scroll">[\s\S]*?<\/nav>/, () => `<nav class="toc dialog-scroll">${tocHtml}</nav>`);
 
-  const themeRow = `<div class="setting-row setting-themes"><div><strong>页面配色</strong><small>跨章节与全站同步 · 7 套阅读风格随心切换</small></div><div class="theme-options" aria-label="页面配色"><button type="button" data-theme-choice="paper" aria-label="暖纸书" aria-pressed="true"><i></i><span>暖纸书</span></button><button type="button" data-theme-choice="focus" aria-label="专注精读" aria-pressed="false"><i></i><span>专注精读</span></button><button type="button" data-theme-choice="mono" aria-label="极简黑白" aria-pressed="false"><i></i><span>极简黑白</span></button><button type="button" data-theme-choice="glass" aria-label="暮光玻璃" aria-pressed="false"><i></i><span>暮光玻璃</span></button><button type="button" data-theme-choice="momo" aria-label="墨墨护眼" aria-pressed="false"><i></i><span>墨墨护眼</span></button><button type="button" data-theme-choice="light" aria-label="纯白" aria-pressed="false"><i></i><span>纯白</span></button><button type="button" data-theme-choice="dark" aria-label="夜读" aria-pressed="false"><i></i><span>夜读</span></button></div><div class="wallpaper-picker"><small>暮光玻璃壁纸（本机自动记忆）</small><div class="wallpaper-options" aria-label="选择暮光壁纸"><button type="button" data-wallpaper-choice="lake" aria-pressed="true"><span>雪山暮色</span></button><button type="button" data-wallpaper-choice="coast" aria-pressed="false"><span>橘海落日</span></button><button type="button" data-wallpaper-choice="forest" aria-pressed="false"><span>松林晨雾</span></button></div></div></div>`;
+  const themeRow = `<div class="setting-row setting-themes"><div><strong>页面配色</strong><small>跨全部章节、首页书架与思维导图实时同步</small></div><div class="theme-options" aria-label="页面配色"><button type="button" data-theme-choice="paper" aria-label="素墨研纸" aria-pressed="true"><i></i><span>素墨研纸</span></button><button type="button" data-theme-choice="focus" aria-label="暖纸精读" aria-pressed="false"><i></i><span>暖纸精读</span></button><button type="button" data-theme-choice="mono" aria-label="瑞士黑白" aria-pressed="false"><i></i><span>瑞士黑白</span></button><button type="button" data-theme-choice="glass" aria-label="暮光玻璃" aria-pressed="false"><i></i><span>暮光玻璃</span></button><button type="button" data-theme-choice="momo" aria-label="青瓷护眼" aria-pressed="false"><i></i><span>青瓷护眼</span></button><button type="button" data-theme-choice="light" aria-label="极净纯白" aria-pressed="false"><i></i><span>极净纯白</span></button><button type="button" data-theme-choice="dark" aria-label="深海夜读" aria-pressed="false"><i></i><span>深海夜读</span></button></div><div class="wallpaper-picker"><small>暮光玻璃壁纸（本机自动记忆）</small><div class="wallpaper-options" aria-label="选择暮光壁纸"><button type="button" data-wallpaper-choice="lake" aria-pressed="true"><span>雪山暮色</span></button><button type="button" data-wallpaper-choice="coast" aria-pressed="false"><span>橘海落日</span></button><button type="button" data-wallpaper-choice="forest" aria-pressed="false"><span>松林晨雾</span></button></div></div></div>`;
   html = html.replace(/<div class="setting-row(?:\s+setting-themes)?"><div><strong>页面配色<\/strong>[\s\S]*?(?=<p class="storage-note">)/, () => themeRow);
 
   const navHtml = buildChapterNav(chapters, index);
@@ -87,7 +89,6 @@ function upgradeShell(filePath, subject, chapter, chapters, index) {
   }
   html = html.replace(/<footer class="chapter-end">([\s\S]*?)<\/footer>/, (_, inner) => {
     let cleaned = inner.replace(/<nav class="chapter-nav"[\s\S]*?<\/nav>/, '');
-    cleaned = cleaned.replace('href="index.html">返回笔记书架', 'href="notes.html">返回笔记书架');
     cleaned = cleaned.replace('<div class="export-note">', () => `${navHtml}<div class="export-note">`);
     return `<footer class="chapter-end">${cleaned}</footer>`;
   });

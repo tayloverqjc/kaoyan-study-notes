@@ -1,169 +1,910 @@
-import {DAY,INTERVALS,dateKey,dayNumber,initialState,ordered,tasks,review,importState} from './core.js?v=1';
-const $=s=>document.querySelector(s);const $$=s=>[...document.querySelectorAll(s)];
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const paths={book:'<path d="M4 4h6a3 3 0 0 1 3 3v14a4 4 0 0 0-4-3H4zM13 7a3 3 0 0 1 3-3h5v14h-4a4 4 0 0 0-4 3"/>',today:'<rect x="4" y="5" width="16" height="16" rx="2"/><path d="M8 3v4M16 3v4M4 11h16m-11 5 2 2 4-4"/>',library:'<path d="M4 4v16M9 4v16m5-15 6 15M2 4h4M7 4h4M2 20h4M7 20h4"/>',notes:'<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h4"/>',plan:'<path d="M5 3v18M5 5h13l-3 4 3 4H5"/>',sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/>',settings:'<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>',arrow:'<path d="M4 12h16m-6-6 6 6-6 6"/>',close:'<path d="m6 6 12 12M6 18 18 6"/>',play:'<path d="m8 4 12 8-12 8Z"/>',check:'<path d="m5 12 4 4L19 6"/>'};
-const icon=n=>`<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[n]||paths.book}</svg>`;
-const STORAGE='personal-study-english-v1';let data,essays,state,sentenceCards={},sentenceMode='recall',shownSentences=new Set(),storageOK=true,mode='sentence',revealed=false,hints=false,filter=new URLSearchParams(location.search).get('view')==='phrases'?'phrase':'all',query='',undoState=null,lastResult=null;
-let timerEnd=0,timerRemaining=20*60000,timerRunning=false;
-function save(){try{localStorage.setItem(STORAGE,JSON.stringify(state));}catch{storageOK=false;toast('浏览器未能保存记录，请导出备份。');}}
-function toast(text){const t=$('#toast');t.textContent=text;t.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>t.hidden=true,3200);}
-const label=e=>e.kind==='phrase'?`功能句 ${String(e.number).padStart(2,'0')}`:e.optional?'附录样题':`${e.kind==='short'?'小作文':'大作文'} ${String(e.number).padStart(2,'0')}`;
-const ready=e=>!!(e.available||state.overrides[e.id]);
-const paragraphs=e=>state.overrides[e.id]?state.overrides[e.id].split(/\n\s*\n/).map(s=>s.trim()).filter(Boolean):e.paragraphs;
-function when(ms){const gap=ms-Date.now();if(gap<=0)return '现在到期';if(gap<3600000)return `${Math.ceil(gap/60000)} 分钟后`;if(dateKey(ms)===dateKey())return new Date(ms).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});return new Date(ms).toLocaleDateString('zh-CN',{month:'numeric',day:'numeric'});}
-function status(e){if(!ready(e))return ['待补原文',''];const p=state.progress[e.id];if(!p)return ['未开始','new'];if(p.due<=Date.now())return ['待复习','due'];return [when(p.due),''];}
-function route(){
- if(location.hash.startsWith('#essay/'))return ['essay',location.hash.slice(7)];
- // Production hosting canonicalizes /english.html to /english.
- const page=location.pathname.replace(/\/+$/,'').split('/').pop().replace(/\.html$/,'');
- if(page==='english')return ['library'];
- if(page==='notes')return ['notes'];
- if(page==='method')return ['method'];
- return ['today'];
-}
-function go(id){mode='sentence';sentenceMode='recall';shownSentences.clear();revealed=false;hints=false;lastResult=null;const hash='#essay/'+id;if(location.hash===hash)render();else location.hash=hash;window.scrollTo(0,0);}
-function row(e,tag){return `<a class="session-row" href="#essay/${e.id}" data-essay="${e.id}"><span class="seq">${String(e.number).padStart(2,'0')}</span><span class="row-content"><strong>${esc(e.title)}</strong><small>${label(e)} · ${esc(e.type)}</small></span><span class="badge ${tag==='新学'?'new':'due'}">${tag}</span><span class="row-end">↗</span></a>`;}
-function wpQuickBar(){const w=currentWallpaper();return `<div class="wp-quick-bar" aria-label="快捷切换壁纸">${[['lake','雪山'],['coast','落日'],['forest','松雾']].map(([k,l])=>`<button type="button" data-app-wallpaper="${k}" aria-pressed="${w===k}">${l}</button>`).join('')}</div>`;}
-function heading(k,title,desc){return `${wpQuickBar()}<div class="kicker">${k}</div><h1>${title}</h1><p class="page-lead">${desc}</p>`;}
-function renderToday(){
- const t=tasks(essays,state);const queue=[...t.due,...t.fresh];const next=queue[0];const done=new Set(state.history.filter(h=>dateKey(h.at)===dateKey()).map(h=>h.id)).size;const learned=t.order.filter(e=>state.progress[e.id]).length;
- const week=Array.from({length:7},(_,i)=>{const d=new Date();d.setDate(d.getDate()-6+i);const key=dateKey(d.getTime());const yes=state.history.some(h=>dateKey(h.at)===key);return `<div class="day-dot ${yes?'done':''}" aria-label="${key} ${yes?'有练习记录':'无练习记录'}"><i></i><span>${d.toLocaleDateString('zh-CN',{weekday:'narrow'})}</span></div>`;}).join('');
- return `${heading('TODAY / 每日学习','今天，记住一篇。','先回忆，再对照。把注意力留给今天该做的练习。')}<div class="dashboard-grid"><section><div class="today-card"><div class="kicker">${t.due.length?'先复习，再学新篇':'今日练习'}</div><h2>${next?esc(next.title):'今天的任务已安排妥当'}</h2><p>${next?`${label(next)} · ${t.due.length?'到期复习：先试着脱离原文复述。':'新篇：先读懂任务和结构，再分段回忆。'}`:t.later.length?`还有 ${t.later.length} 项稍后到期。现在可以休息，或去篇库自由练习。`:'可以去篇库选一篇，或回到专业课复盘。'}</p><div class="button-row">${next?`<button class="primary" data-essay="${next.id}">开始练习 ${icon('arrow')}</button>`:'<a class="primary" href="english.html">查看篇库 '+icon('arrow')+'</a>'}<a class="quiet" href="method.html">查看背诵计划</a><a class="quiet" href="english.html?view=phrases">练习 30 个功能句</a></div></div><div class="section-label"><h2>今天的清单</h2><span>${t.due.length} 项到期 · ${t.fresh.length} 篇新学</span></div><div class="session-list">${queue.length?queue.map(e=>row(e,state.progress[e.id]?'复习':'新学')).join(''):'<p class="empty">当前没有待完成任务。完成新学后的短时复习会在 10 分钟后出现。</p>'}</div>${t.later.length?`<details class="footer-note"><summary>今天稍后到期 · ${t.later.length} 项</summary>${t.later.map(e=>`<div>${esc(e.title)} · ${when(state.progress[e.id].due)}</div>`).join('')}</details>`:''}${t.due.filter(e=>e.kind!=='phrase').length>8?'<p class="source-notice">到期作文较多，今天先暂停推送新篇。逾期只保留一条当前任务，不会按漏掉的天数重复堆积。</p>':''}</section><aside class="side-summary"><section><div class="stat-strip"><div class="stat"><strong>${done}</strong><span>今天练习过</span></div><div class="stat"><strong>${learned}<small style="font-size:14px"> / ${t.order.length}</small></strong><span>已开始的完整篇目</span></div></div><div class="day-dots">${week}</div><p class="small muted">最近 7 天的练习记录。少量、持续，不追赶打卡。</p></section><section class="side-card"><h3>也给专业课留一点时间</h3><p>操作系统、计算机网络、计组、数据结构、高数强化与线代强化笔记都在这里。</p><a class="quiet" href="notes.html">打开笔记书架 ${icon('arrow')}</a></section></aside></div><p class="source-notice">20 篇结构化作文与 30 个功能句可在篇库自由练习。<a href="method.html">查看资料说明 →</a></p>`;
-}
-function card(e){const [text,cls]=status(e);const p=state.progress[e.id];return `<a class="essay-card" href="#essay/${e.id}" data-essay="${e.id}"><div class="card-heading"><span class="card-number">${label(e)}</span><span class="badge ${cls}">${text}</span></div><h2>${esc(e.title)}</h2><p>${esc(e.type)} · ${ready(e)?(e.kind==='phrase'?`${e.cards.length} 个句型 · ${e.sources?.length?'原页与例句':'例句'}`:(state.overrides[e.id]?'自行补录':`原书标注 ${e.words} 词`)):'资料缺页，保留补录入口'}</p><div class="card-bottom"><span>${p?`已练习 ${p.reviews} 次`:ready(e)?'结构理解 · 主动回忆 · 默写':'不计入默认背诵任务'}</span><span>查看 ↗</span></div></a>`;}
-function libraryItems(){return essays.filter(e=>((filter==='all'&&e.kind!=='phrase')||e.kind===filter||(filter==='pending'&&!ready(e)))&&`${e.title} ${e.type} ${label(e)}`.toLowerCase().includes(query.toLowerCase()));}
-function renderLibrary(){return `${heading('ENGLISH / 作文背诵','把范文，变成自己的表达。','20 篇范文已补齐；另有附录样题与 30 个功能句，可以按需练习。')}<div class="library-toolbar"><div class="tabs" aria-label="筛选篇目">${[['all','作文'],['short','小作文'],['long','大作文'],['phrase','功能句']].map(([v,l])=>`<button data-filter="${v}" aria-pressed="${filter===v}">${l}</button>`).join('')}</div><input class="search" id="library-search" type="search" aria-label="搜索作文话题" placeholder="搜索话题、文体…" value="${esc(query)}"></div><div class="library-grid" id="library-grid">${libraryItems().map(card).join('')}</div>`;}
-let noteFilter='all',noteQuery='',noteIndex=null,noteIndexLoading=false;
-function loadNoteIndex(){if(noteIndex||noteIndexLoading)return;noteIndexLoading=true;fetch('study/notes-index.json?v=1').then(r=>r.ok?r.json():[]).then(d=>{noteIndex=Array.isArray(d)?d:[];}).catch(()=>{noteIndex=[];}).finally(()=>{noteIndexLoading=false;const el=$('#note-search-hits');if(el){el.innerHTML=noteSearchHits();const grid=$('#note-grid');if(grid)grid.innerHTML=noteGrid();}});}
-function noteSearchHits(){const q=noteQuery.trim();if(!q)return '';if(!noteIndex){loadNoteIndex();return '<p class="small muted search-hits-status">正在检索全库正文与公式…</p>';}const lower=q.toLowerCase(),hits=[];let overflow=false;for(const ch of noteIndex){if(noteFilter!=='all'&&ch.key!==noteFilter)continue;for(const sec of ch.sections||[]){const hLow=sec.heading.toLowerCase(),tLow=sec.text.toLowerCase();const hHit=hLow.includes(lower),idx=tLow.indexOf(lower);if(idx===-1&&!hHit)continue;const start=idx>=0?Math.max(0,idx-26):0,snippet=sec.text.slice(start,start+110),at=idx>=0?idx-start:-1;hits.push({hHit,subject:ch.subject,title:ch.title,url:ch.url,id:sec.id,heading:sec.heading,snippet,start,at,len:q.length,more:start+110<sec.text.length});}}hits.sort((a,b)=>Number(b.hHit)-Number(a.hHit));if(hits.length>30){overflow=true;hits.length=30;}if(!hits.length)return '';return `<section class="search-hits"><div class="section-label"><h2>正文与公式命中</h2><span>${hits.length}${overflow?'+':''} 处</span></div><div class="session-list">${hits.map(h=>{const body=h.at>=0?`${h.start?'…':''}${esc(h.snippet.slice(0,h.at))}<mark>${esc(h.snippet.slice(h.at,h.at+h.len))}</mark>${esc(h.snippet.slice(h.at+h.len))}${h.more?'…':''}`:esc(h.snippet);return `<a class="session-row hit-row" href="${h.url}#${esc(h.id)}"><span class="row-content"><small class="hit-meta">${esc(h.subject)} · ${esc(h.title)}</small><strong>${esc(h.heading)}</strong><small class="hit-snippet">${body}</small></span><span class="row-end">↗</span></a>`;}).join('')}</div></section>`;}
-function noteProgress(url){const m=String(url||'').match(/^(chapter|network|architecture|ds|math|linear)-(\d+)\.html$/);if(!m)return null;const key=m[1]==='chapter'?`os-reader-v1-ch${m[2]}`:`notes-${m[1]}-ch${m[2]}`;try{const saved=JSON.parse(localStorage.getItem(key)||'null');const r=saved?.position?.ratio;if(Number.isFinite(r)&&r>0.01)return Math.min(100,Math.round(r*100));}catch{}return null;}
-function noteMeta(c){const parts=[];if(c.images>0)parts.push(`${c.images} 幅插图`);if(c.tables>0)parts.push(`${c.tables} 张表格`);return parts.length?parts.join(' · '):'公式与文字笔记';}
-const EXTRA_SHELF_LINKS={
- os:[
-  {seq:'图1',title:'第1章 计算机系统概述 · 全屏思维导图',meta:'图文白板 · 并发共享/中断异常/系统调用/用户态核心态/OS体系结构',badge:'导图',url:'os-ch1-mindmap.html',searchText:'第1章 操作系统 概述 思维导图 并发 共享 中断 异常 系统调用 特权指令 微内核'},
-  {seq:'图2',title:'第2章 进程与线程 · 全屏思维导图',meta:'图文白板 · PCB五状态/线程模型/调度算法/PV信号量/管程/死锁银行家',badge:'导图',url:'os-ch2-mindmap.html',searchText:'第2章 进程 线程 思维导图 PCB 状态转换 调度算法 周转时间 PV 信号量 死锁 银行家'},
-  {seq:'图3',title:'第3章 内存管理 · 全屏思维导图',meta:'图文白板 · 分区分配/分页分段与TLB/虚拟内存/页面置换/抖动工作集',badge:'导图',url:'os-ch3-mindmap.html',searchText:'第3章 内存管理 思维导图 分页 多级页表 TLB 虚拟内存 LRU CLOCK 抖动 工作集 内存映射'},
-  {seq:'图4',title:'第4章 文件管理 · 全屏思维导图',meta:'图文白板 · 目录与硬软链接/混合索引/FAT与空闲管理/VFS与打开文件表',badge:'导图',url:'os-ch4-mindmap.html',searchText:'第4章 文件管理 思维导图 FCB inode 索引节点 硬链接 软链接 混合索引 位示图 成组链接 VFS'},
-  {seq:'图5',title:'第5章 输入/输出管理 · 全屏思维导图',meta:'图文白板 · 四类I/O控制/I/O软件层次/缓冲与SPOOLing/磁盘调度与SSD',badge:'导图',url:'os-ch5-mindmap.html',searchText:'第5章 IO 输入输出 思维导图 DMA 通道 缓冲区 SPOOLing 磁盘调度 SCAN CSCAN SSD 磨损均衡'}
- ],
- network:[
-  {seq:'图1',title:'第1章 体系结构 · 全屏思维导图',meta:'49 考点 · 交换方式/流水线/性能指标/OSI 与 TCP/IP',badge:'导图',url:'network-ch1-mindmap.html',searchText:'第1章 体系结构 思维导图 电路 报文 分组 流水线 OSI TCP/IP'},
-  {seq:'图2',title:'第2章 物理层 · 全屏思维导图',meta:'50 考点 · 奈氏香农/编码调制 QAM/介质接口/中继集线',badge:'导图',url:'network-ch2-mindmap.html',searchText:'第2章 物理层 思维导图 奈氏 香农 曼彻斯特 QAM 集线器'},
-  {seq:'图3',title:'第3章 数据链路层 · 全屏思维导图',meta:'57 考点 · CRC 海明/GBN SR 利用率/CSMA-CD CA/VLAN 交换',badge:'导图',url:'network-ch3-mindmap.html',searchText:'第3章 数据链路层 思维导图 海明码 CRC GBN SR CSMA CD CA 802.11 VLAN 交换机'},
-  {seq:'图4',title:'第4章 网络层 · 全屏思维导图',meta:'58 考点 · 分片 CIDR 聚合/NAT ARP DHCP/RIP OSPF BGP',badge:'导图',url:'network-ch4-mindmap.html',searchText:'第4章 网络层 思维导图 IPv4 子网 CIDR NAT ARP DHCP ICMP IPv6 RIP OSPF BGP 多播 移动IP'},
-  {seq:'图5',title:'第5章 传输层 · 全屏思维导图',meta:'54 考点 · UDP 校验和/TCP 首部握手挥手/流控扣在途/拥塞控制',badge:'导图',url:'network-ch5-mindmap.html',searchText:'第5章 传输层 思维导图 UDP 伪首部 TCP 握手 挥手 TIME_WAIT 慢开始 快重传'},
-  {seq:'图6',title:'第6章 应用层 · 全屏思维导图',meta:'55 考点 · C/S P2P/DNS 递归迭代/FTP/SMTP POP3/HTTP 慢开始',badge:'导图',url:'network-ch6-mindmap.html',searchText:'第6章 应用层 思维导图 DNS 递归 迭代 FTP SMTP POP3 HTTP Cookie'}
- ],
- architecture:[
-  {seq:'图1',title:'第1章 计算机系统概述 · 全屏思维导图',meta:'图文白板 · 冯诺依曼结构/硬件层次/CPI·MIPS·主频性能指标',badge:'导图',url:'architecture-ch1-mindmap.html',searchText:'第1章 计组 概述 思维导图 冯诺依曼 存储程序 CPI MIPS 主频 吞吐量 基准程序'},
-  {seq:'图2',title:'第2章 数据的表示和运算 · 全屏思维导图',meta:'图文白板 · 补码移码/IEEE754浮点/大小端对齐/ALU溢出与乘除',badge:'导图',url:'architecture-ch2-mindmap.html',searchText:'第2章 数据表示 运算 思维导图 补码 移码 IEEE754 浮点数 溢出 标志位 大小端 边界对齐 ALU'},
-  {seq:'图3',title:'第3章 存储系统 · 全屏思维导图',meta:'图文白板 · SRAM与DRAM刷新/多体交叉/Cache映射替换写策略/TLB联动',badge:'导图',url:'architecture-ch3-mindmap.html',searchText:'第3章 存储系统 思维导图 SRAM DRAM 刷新 多体交叉 Cache 组相联 写回 写直达 TLB 虚存'},
-  {seq:'图4',title:'第4章 指令系统 · 全屏思维导图',meta:'图文白板 · 扩展操作码/寻址方式与偏移/CISC与RISC/x86汇编与栈帧',badge:'导图',url:'architecture-ch4-mindmap.html',searchText:'第4章 指令系统 思维导图 扩展操作码 寻址方式 变址 相对寻址 CISC RISC x86 汇编 栈帧'},
-  {seq:'图5',title:'第5章 中央处理器 · 全屏思维导图',meta:'图文白板 · 单总线数据通路/硬布线与微程序/五段流水线冒险/多核SIMD',badge:'导图',url:'architecture-ch5-mindmap.html',searchText:'第5章 CPU 中央处理器 思维导图 数据通路 微程序 控制器 流水线 结构冒险 数据冒险 控制冒险 多核'},
-  {seq:'图6',title:'第6章 总线 · 全屏思维导图',meta:'图文白板 · 系统总线与PCIe/性能带宽计算/定时通信与突发传送',badge:'导图',url:'architecture-ch6-mindmap.html',searchText:'第6章 总线 思维导图 总线宽度 总线带宽 突发传送 同步 异步 半同步 分离式'},
-  {seq:'图7',title:'第7章 输入输出系统 · 全屏思维导图',meta:'图文白板 · I/O接口编址/程序查询/中断响应与多重中断/DMA与周期挪用',badge:'导图',url:'architecture-ch7-mindmap.html',searchText:'第7章 IO 输入输出 思维导图 统一编址 独立编址 程序查询 中断 屏蔽字 多重中断 DMA 周期挪用'}
- ]
+'use strict';
+
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;'
+}[c]));
+
+const PREFS_KEY = 'personal-notes-reader-prefs';
+const SIDEBAR_KEY = 'personal-notes-sidebar-collapsed';
+const ALL_THEMES = ['paper', 'focus', 'mono', 'glass', 'momo', 'light', 'dark'];
+const DAY_THEMES = ['paper', 'focus', 'mono', 'glass', 'momo', 'light'];
+const WALLPAPERS = ['lake', 'coast', 'forest'];
+const WP_NAMES = { lake: '雪山暮色', coast: '橘海落日', forest: '松林晨雾' };
+const THEME_COLORS = {
+  paper: '#f6f7f9',
+  focus: '#f4f1ea',
+  mono: '#ffffff',
+  glass: '#0d141e',
+  momo: '#f0f6f5',
+  light: '#ffffff',
+  dark: '#0e1520'
 };
-function noteGrid(){const cols=data.notes.filter(s=>noteFilter==='all'||s.key===noteFilter).map(s=>{const chapters=s.chapters.filter(c=>c.title.includes(noteQuery)||s.title.includes(noteQuery));const q=noteQuery.trim().toLowerCase();const extras=(EXTRA_SHELF_LINKS[s.key]||[]).filter(x=>!q||x.title.toLowerCase().includes(q)||x.searchText.toLowerCase().includes(q)||s.title.toLowerCase().includes(q));return (chapters.length||extras.length)?`<section class="notes-column"><div class="section-label"><h2>${esc(s.title)}</h2><span>${s.chapters.length} ${s.key==='linear'?'篇':s.key==='math'?'讲':'章'}</span></div><div class="session-list">${chapters.map(c=>{const pct=noteProgress(c.url);return `<a class="session-row" href="${c.url}"><span class="seq">${String(c.number).padStart(2,'0')}</span><span class="row-content"><strong>${esc(c.title)}</strong><small>${noteMeta(c)}</small></span>${pct!==null?`<span class="badge ${pct>=98?'new':''}">${pct>=98?'已读完':`已读 ${pct}%`}</span>`:''}<span class="row-end">↗</span></a>`;}).join('')}${extras.map(x=>`<a class="session-row" href="${x.url}"><span class="seq">${esc(x.seq)}</span><span class="row-content"><strong>${esc(x.title)}</strong><small>${esc(x.meta)}</small></span><span class="badge new">${esc(x.badge)}</span><span class="row-end">↗</span></a>`).join('')}</div></section>`:'';}).join('');if(cols)return cols;if(noteQuery.trim()&&noteSearchHits())return '';return '<p class="empty">没有找到匹配的章节或正文。</p>';}
-function renderNotes(){return `${heading('NOTES / 笔记书架','读懂一章，再往前一步。','408 复盘与数学强化（高数、线代），支持按章节标题与全库正文检索。')}<div class="library-toolbar"><div class="tabs" aria-label="选择科目">${[['all','全部'],['os','操作系统'],['network','计算机网络'],['architecture','计组'],['ds','数据结构'],['math','高数强化'],['linear','线代强化']].map(([v,l])=>`<button data-note-filter="${v}" aria-pressed="${noteFilter===v}">${l}</button>`).join('')}</div><input class="search" id="note-search" type="search" aria-label="搜索笔记章节或正文" placeholder="搜章节、考点、公式…" value="${esc(noteQuery)}"></div><div class="notes-grid" id="note-grid">${noteGrid()}</div><div id="note-search-hits">${noteSearchHits()}</div>`;}
-const sourceHtml=pages=>`<div class="source-grid">${pages.map(s=>`<a href="${s.url}" target="_blank" rel="noopener"><img src="${s.url}" loading="lazy" width="952" height="1348" alt="${esc(s.label)}">${esc(s.label)} · 点击放大 ↗</a>`).join('')}</div>`;
-function assessment(e){return `<section class="assessment"><h2>这次，能独立想起来吗？</h2><p>${e.kind==='phrase'?'试着根据中文说出句型，并用题目内容替换空白，再诚实自评。':'先检查任务覆盖、段落结构、关键表达和拼写，再诚实自评。这里不自动给作文打分。'}</p><div class="ratings"><button data-grade="again" data-id="${e.id}">忘了／看答案才会<small>10 分钟后再练</small></button><button data-grade="hard" data-id="${e.id}">能回忆，但磕绊<small>${state.progress[e.id]?'明天再练':'10 分钟后巩固'}</small></button><button data-grade="good" data-id="${e.id}">脱稿，基本顺畅<small>${state.progress[e.id]?['明天','3 天后','7 天后','14 天后','30 天后','45 天后','45 天后'][state.progress[e.id].stage]:'10 分钟后短时复习'}</small></button></div></section>`;}
-const bodyRanges={
- s01:[[2,4],[4,8],[8,9]],s02:[[1,3],[3,8],[8,9]],s03:[[1,3],[3,9],[9,10]],
- s04:[[1,3],[3,7],[7,8]],s05:[[1,3],[3,5],[5,6]],s06:[[1,3],[3,6],[6,7]],
- s07:[[1,2],[2,6],[6,7]],s08:[[1,3],[3,7],[7,8]],s09:[[1,3],[3,7],[7,8]],
- s10:[[1,2],[2,6],[6,7]],l01:[[0,4],[4,9],[9,11]],l02:[[0,4],[4,9],[9,10]],
- l03:[[0,3],[3,8],[8,10]],l08:[[0,2],[2,8],[8,10]],l09:[[0,4],[4,8],[8,9]],
- l10:[[0,2],[2,8],[8,10]],a01:[[0,2],[2,8],[8,10]]
+
+const SUBJECT_SHORT = {
+  os: '操作系统',
+  network: '计算机网络',
+  architecture: '组成原理',
+  ds: '数据结构',
+  math: '高等数学',
+  linear: '线性代数'
 };
-function bodyGroups(e){
- if(!state.overrides[e.id] && sentenceCards[e.id] && (e.studyRanges||bodyRanges[e.id])){
-  const cards=sentenceCards[e.id];return (e.studyRanges||bodyRanges[e.id]).map(([a,b])=>cards.slice(a,b));
- }
- const raw=paragraphs(e).map((p,i)=>i===0?p.replace(/^\s*(?:Dear\s+[^,\n]{1,60},\s*|(?:Notice(?:\/Announcement)?|Announcement|Minutes)\s*(?:\r?\n|$))/i,''):p)
-  .map(p=>p.replace(/(?:^|\n)\s*(?:Yours\s+(?:sincerely|truly|faithfully)|Best\s+wishes|Sincerely|Minutes\s+recorder)\s*[,：:]?\s*(?:\n[^\n]+|[^\n]*)?\s*$/i,'').trim());
- return raw.map(p=>p.split(/(?<=[.!?])\s+(?=[A-Z])/).map(en=>({en,zh:''})).filter(c=>c.en.trim())).filter(g=>g.length);
+
+const TRACK_408 = ['os', 'network', 'architecture', 'ds'];
+const TRACK_MATH = ['math', 'linear'];
+
+const MINDMAP_LIMITS = { os: 5, network: 6, architecture: 7 };
+const MINDMAP_KEYWORDS = {
+  os: {
+    1: '思维导图 并发 共享 中断 异常 系统调用 特权指令 微内核',
+    2: '思维导图 PCB 状态转换 调度算法 周转时间 PV 信号量 死锁 银行家',
+    3: '思维导图 分页 多级页表 TLB 虚拟内存 LRU CLOCK 抖动 工作集',
+    4: '思维导图 FCB inode 索引节点 硬链接 软链接 混合索引 位示图 VFS',
+    5: '思维导图 DMA 通道 缓冲区 SPOOLing 磁盘调度 SCAN SSD'
+  },
+  network: {
+    1: '思维导图 电路 报文 分组 流水线 OSI TCP/IP',
+    2: '思维导图 奈氏 香农 曼彻斯特 QAM 集线器',
+    3: '思维导图 海明码 CRC GBN SR CSMA CD CA VLAN 交换机',
+    4: '思维导图 IPv4 子网 CIDR NAT ARP DHCP ICMP IPv6 RIP OSPF BGP',
+    5: '思维导图 UDP 伪首部 TCP 握手 挥手 TIME_WAIT 慢开始 快重传',
+    6: '思维导图 DNS 递归 迭代 FTP SMTP POP3 HTTP Cookie'
+  },
+  architecture: {
+    1: '思维导图 冯诺依曼 存储程序 CPI MIPS 主频 吞吐量',
+    2: '思维导图 补码 移码 IEEE754 浮点数 溢出 标志位 大小端 ALU',
+    3: '思维导图 SRAM DRAM 刷新 多体交叉 Cache 组相联 写回 写直达 TLB 虚存',
+    4: '思维导图 扩展操作码 寻址方式 变址 相对寻址 CISC RISC x86 汇编 栈帧',
+    5: '思维导图 数据通路 微程序 控制器 流水线 结构冒险 数据冒险 控制冒险 多核',
+    6: '思维导图 总线宽度 总线带宽 突发传送 同步 异步 半同步 分离式',
+    7: '思维导图 统一编址 独立编址 程序查询 中断 屏蔽字 多重中断 DMA 周期挪用'
+  }
+};
+
+let catalog = [];
+let chapterMap = new Map();
+let noteIndex = null;
+let noteIndexLoading = false;
+let currentFilter = 'all';
+let currentQuery = '';
+let weakSubjectFilter = 'all';
+let slashedSubjectFilter = 'all';
+let pendingImport = null;
+let undoAction = null;
+
+function dateStamp() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
-function bodyCards(e){return bodyGroups(e).flat();}
-function recallParagraphs(e){return bodyGroups(e).map(group=>group.map(c=>c.en).join(' '));}
-function formatInfo(e){
- if(state.overrides[e.id]||!sentenceCards[e.id]||!bodyRanges[e.id])return '';
- const cards=sentenceCards[e.id], used=new Set(bodyRanges[e.id].flatMap(([a,b])=>Array.from({length:b-a},(_,i)=>a+i)));
- const items=cards.filter((_,i)=>!used.has(i));
- if(!items.length)return '';
- return `<details class="format-details"><summary>查看标题、称呼与落款</summary><p>${items.map(c=>esc(c.en)).join('<br>')}</p></details>`;
+
+function showToast(text, onUndo) {
+  const el = $('#toast');
+  el.replaceChildren();
+  el.append(document.createTextNode(text));
+  if (typeof onUndo === 'function') {
+    undoAction = onUndo;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-undo';
+    btn.textContent = '撤销';
+    btn.addEventListener('click', () => {
+      const fn = undoAction;
+      undoAction = null;
+      el.hidden = true;
+      if (fn) fn();
+    });
+    el.append(btn);
+  } else {
+    undoAction = null;
+  }
+  el.hidden = false;
+  clearTimeout(showToast.timer);
+  showToast.timer = setTimeout(() => {
+    el.hidden = true;
+    undoAction = null;
+  }, onUndo ? 4200 : 2800);
 }
-function syncSentenceView(){
- const section=$('.sentence-work');if(!section)return;
- section.querySelectorAll('[data-card-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.cardMode===sentenceMode)));
- section.querySelectorAll('[data-sentence-card]').forEach(card=>{
-  const i=Number(card.dataset.sentenceCard), open=sentenceMode==='both'||shownSentences.has(i);
-  card.querySelector('.sentence-en').hidden=!open;
-  const button=card.querySelector('[data-card-reveal]');button.hidden=sentenceMode==='both';button.setAttribute('aria-expanded',String(open));button.textContent=open?'收起英文':'揭晓英文';
- });
+
+function readPrefs() {
+  try {
+    const p = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
+    return p && typeof p === 'object' && !Array.isArray(p) ? p : {};
+  } catch {
+    return {};
+  }
 }
-function renderSentence(e){
- const groups=bodyGroups(e),cards=groups.flat();if(!cards.length)return '<p class="source-notice">暂无可用句子。</p>';
- let index=0;
- const content=groups.map((group,g)=>`<section class="sentence-section"><div class="sentence-section-heading"><span>${e.kind==='phrase'?'FUNCTION':'PARAGRAPH'} ${String(g+1).padStart(2,'0')}</span><h3>${e.kind==='phrase'?'常用表达':`第 ${g+1} 段`}</h3><small>${group.length} 句</small></div><div class="sentence-list">${group.map((c,j)=>{const i=index++,open=sentenceMode==='both'||shownSentences.has(i);return `<article class="sentence-item" data-sentence-card="${i}"><span class="sentence-number">${String(j+1).padStart(2,'0')}</span><div class="sentence-content"><p class="sentence-zh">${esc(c.zh||'暂无中文提示，请先查看英文。')}</p><p class="sentence-en" lang="en" ${open?'':'hidden'}>${esc(c.en)}</p><div class="sentence-actions"><button class="sentence-reveal" data-card-reveal="${i}" aria-expanded="${open}" ${sentenceMode==='both'?'hidden':''}>${open?'收起英文':'揭晓英文'}</button><button class="sentence-audio" data-card-speak="${i}" aria-label="朗读${e.kind==='phrase'?'句型':`第 ${g+1} 段第 ${j+1} 句`}">${icon('play')} <span>朗读</span></button></div></div></article>`;}).join('')}</div></section>`).join('');
- return `<section class="sentence-work" aria-label="逐句背诵"><div class="sentence-intro"><div><span class="sentence-kicker">READ · RECALL · REPEAT</span><h2>${e.kind==='phrase'?'理解用途，再记句型。':'一段一段，慢慢记住。'}</h2><p>${e.kind==='phrase'?'先看中文回忆句型，再结合题目替换空白。':'先看中文回忆英文，再点开核对。每段连起来读一遍。'}</p></div><div class="sentence-total"><strong>${cards.length}</strong><span>${e.kind==='phrase'?'个句型':'句正文'}</span></div></div><div class="sentence-toolbar"><div class="tabs" aria-label="卡片显示方式"><button data-card-mode="recall" aria-pressed="${sentenceMode==='recall'}">看中文说英文</button><button data-card-mode="both" aria-pressed="${sentenceMode==='both'}">中英对照</button></div><span>${e.kind==='phrase'?'按功能整理':'按原文段落整理'}</span></div>${content}<p class="sentence-note">${e.kind==='phrase'?'句型中的省略号需根据题目填写；例句和原页可在下方查看。':'中文为本站按范文整理的回忆提示；题目、数字和措辞请结合原页核对。'}</p></section>`;
+
+function writePrefs(next) {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(next));
+  } catch {}
 }
-function examplesHtml(e){if(!e.referenceExamples?.length)return '';return `<details class="phrase-examples"><summary>查看原资料例句 · ${e.referenceExamples.length} 例</summary><p>例句由资料识别整理，表达和细节请结合原页核对。</p>${e.referenceExamples.map(x=>`<div class="phrase-example"><small>${esc(x.label)}</small><p lang="en">${esc(x.en)}</p><p>${esc(x.zh)}</p></div>`).join('')}</details>`;}
-function renderEssay(id){
- const e=essays.find(x=>x.id===id);if(!e)return '<h1>没有找到这篇</h1><a href="english.html">回到篇库</a>';
- if(lastResult?.id===id){return `${heading('SESSION SAVED / 练习已记录','这一遍，已经记下。',`${esc(e.title)} · 下次复习：${when(state.progress[id].due)}。`)}<div class="button-row"><button class="primary" id="next-task">下一项 ${icon('arrow')}</button><a class="secondary" href="index.html">返回今日</a><button class="quiet" id="undo-review">撤销这次自评</button></div><p class="footer-note">忘记很正常。下次先主动回忆，再打开原文。</p>`;}
- const pending=!ready(e);const ps=mode==='recall'?recallParagraphs(e):paragraphs(e);
- const prompt=e.kind==='phrase'?`<p class="small muted">${esc(e.prompt)}</p>${e.studyNote?`<div class="study-tip"><strong>使用提示</strong><br>${esc(e.studyNote)}</div>`:''}`:`<details><summary>原题任务与审题</summary><p lang="en">${esc(e.prompt)}</p><p>先核对身份、写作对象、文体及所有任务点。图表／图画请结合原题页，避免背错数据。原书范文词数可能高于题目要求，实写时按任务和字数取舍。</p>${e.kind==='long'&&e.sources.length?sourceHtml(e.sources.slice(0,1)):''}</details>`;
- const content=pending?`<div class="source-notice"><strong>这篇需要补齐原文</strong><br>${esc(e.sourceNote)}目录标题不是范文，当前不纳入默认背诵。你可以保留此项，拿到原文后在本机补录。</div><button class="secondary" data-supplement="${id}">补录英文范文</button>`:`${e.kind==='phrase'?'':`<details class="outline-details"><summary>结构提示 · 三个段落任务</summary><div class="outline">${e.cues.map((c,i)=>`<div class="cue"><small>STRUCTURE 0${i+1}</small>${esc(c)}</div>`).join('')}</div><p class="small muted">结构提示由本站归纳，用来提醒段落任务；英文范文按资料整理。</p></details>`}<div class="tabs work-modes" aria-label="练习方式">${[['sentence','逐句背'],['read','通读'],['recall',e.kind==='phrase'?'整组回忆':'分段回忆'],['write',e.kind==='phrase'?'句型默写':'整篇默写']].map(([v,l])=>`<button data-mode="${v}" aria-pressed="${mode===v}">${l}</button>`).join('')}</div>${mode==='sentence'&&!revealed?renderSentence(e):''}${(mode==='sentence'||mode==='recall')?formatInfo(e):''}${mode==='write'?`<textarea id="draft" class="draft" lang="en" spellcheck="false" autocomplete="off" aria-label="在这里默写英文作文" placeholder="先收起原文，凭记忆写下来。草稿会保存在本浏览器。">${esc(state.drafts[id]||'')}</textarea><div class="draft-hint"><span>草稿自动保存 · 自行对照检查</span><span id="draft-count">${(state.drafts[id]||'').match(/[A-Za-z]+(?:['’-][A-Za-z]+)*/g)?.length||0} 词</span></div>`:''}${mode==='recall'?`<p class="small muted">先口头复述或写在纸上，再逐段揭示。<button class="quiet" id="hint-toggle">${hints?'收起首词':'首词提示'}</button></p>`:''}<div id="model-text">${(mode==='write'||mode==='sentence')&&!revealed?'':ps.map((p,i)=>mode==='recall'&&!revealed?`<div class="recall-block">${hints?`<p class="first-words">${esc(p.split(' ').slice(0,4).join(' '))}…</p>`:''}<button data-reveal="${i}" aria-expanded="false">第 ${i+1} 段 · 回忆后点击揭示</button><p class="english-paragraph" lang="en" id="paragraph-${i}" hidden>${esc(p)}</p></div>`:`<p class="english-paragraph" lang="en">${esc(p)}</p>`).join('')}</div><div class="button-row"><button class="secondary" id="compare">${e.kind==='phrase'?(revealed?'已展开句型':'对照检查句型'):(revealed?'已展开原文':'对照检查原文')}</button><button class="quiet" id="speak">朗读英文</button></div>${revealed?assessment(e):`<p class="footer-note">完成回忆后，点击“${e.kind==='phrase'?'对照检查句型':'对照检查原文'}”再记录自评。</p>`}${e.kind==='phrase'?examplesHtml(e):`<details><summary>书中参考译文</summary><p style="white-space:pre-line">${esc(e.translation)}</p></details>`}`;
- return `<div class="workspace"><div class="kicker">${label(e)} / ${esc(e.type)}</div><div class="work-heading"><h1>${esc(e.title)}</h1><div class="button-row"><button class="timer ${timerRunning?'active':''}" id="timer" title="开始或暂停 20 分钟专注计时"><span class="timer-label">${timerText()}</span></button><button class="secondary" id="focus-toggle">专注</button></div></div><p class="small muted">${esc(state.overrides[id]?'本浏览器自行补录；请核对出处。':e.sourceNote)}</p>${prompt}${content}${e.sources?.length?`<details id="sources"><summary>${e.kind==='phrase'?'功能句原页':'原题、范文和译文原页'} · ${e.sources.length} 页</summary><p>页码为 PDF 文件页序。点击原页可放大核对。</p>${sourceHtml(e.sources)}</details>`:''}<a class="quiet" href="english.html">← 返回篇库</a></div>`;
+
+function currentTheme() {
+  const p = readPrefs();
+  return ALL_THEMES.includes(p.theme) ? p.theme : 'paper';
 }
-function renderMethod(){const order=ordered(essays,state);const finish=new Date(state.start+'T12:00:00');finish.setDate(finish.getDate()+Math.ceil(order.length/state.daily)-1);return `${heading('PLAN & PRACTICE / 学习方法','留一点时间，给记忆生长。','参考间隔学习与主动提取研究，制定可执行的复习节奏。间隔是可调整的安排，并非通用的“艾宾浩斯精确时间表”。')}<div class="button-row"><button class="secondary" data-settings>调整起点与每日新篇</button><span class="small muted">每天 ${state.daily} 篇 · 首轮 ${Math.ceil(order.length/state.daily)} 天 · 预计 ${finish.toLocaleDateString('zh-CN',{month:'long',day:'numeric'})} 完成新学</span></div><div class="schedule">${['首次学习','10 分钟','1 天','3 天','7 天','14 天','30 天'].map(t=>`<span>${t}</span>`).join('')}</div><p class="small muted">每次“顺畅”后进入下一间隔，从实际练习时间计算；“磕绊”通常明天再练；“忘了”回到 10 分钟。最后进入 45 天维护复习，不表示永久掌握。</p><div class="method-grid"><section class="method-card"><h2>一次练习，四个动作</h2><ol><li>审题：身份、对象、文体和任务点。</li><li>理解：用三条中文结构提示串起全文。</li><li>提取：遮住英文，分段复述或默写。</li><li>反馈：对照原文，记录卡点，再自评。</li></ol></section><section class="method-card"><h2>先复习，再增加新内容</h2><p>默认每天 1 篇，小作文与大作文交替。先完成到期项；积压超过 8 篇时暂停自动推送新篇。漏学不会生成重复欠账。</p><p>短时复习用来查“刚背完是否真的会”，后续间隔检验保持情况。每周挑一篇更换题目情境，练习句式迁移。</p></section></div><div class="section-label"><h2>首轮新学安排</h2><span>按计划安排新篇</span></div><ol class="plan-list">${order.map((e,i)=>{const d=new Date(state.start+'T12:00:00');d.setDate(d.getDate()+Math.floor(i/state.daily));return `<li><time>${d.toLocaleDateString('zh-CN',{month:'numeric',day:'numeric'})}</time><a href="#essay/${e.id}" data-essay="${e.id}">${label(e)} · ${esc(e.title)}</a></li>`;}).join('')}</ol><div class="method-card"><h2>资料覆盖与边界</h2><p>${esc(data.sourceSummary)}</p><p>附录样题和 30 个功能句供自由练习，不自动加入作文新学；主动完成后会按间隔安排复习。书中的话题是练习材料，不保证考试命中。背诵重在结构、功能句与表达迁移，写作时仍需回应实际题目。</p></div>${data.supplement?.length?`<details class="method-card"><summary>功能句与表达积累原页</summary><p>以下保留大册后半部分可读取的原页，供句式迁移和词汇回看；不额外计入新篇任务。</p>${sourceHtml(data.supplement)}</details>`:''}<div class="method-card"><h2>设计与学习依据</h2><p>减少同时竞争的控件，用清晰层级和适合阅读的行宽组织内容；这是一组设计选择，不承诺颜色或某种界面能直接提高成绩。</p><p><a href="https://www.nngroup.com/articles/aesthetic-and-minimalist-design/" target="_blank" rel="noopener">NN/g · Aesthetic and Minimalist Design ↗</a><br><a href="https://www.learningscientists.org/retrieval-practice" target="_blank" rel="noopener">The Learning Scientists · Retrieval Practice ↗</a><br><a href="https://doi.org/10.1038/s44159-022-00089-1" target="_blank" rel="noopener">Carpenter 等 · Spacing and retrieval practice ↗</a></p></div>`;}
-const PREFS_KEY='personal-notes-reader-prefs',ALL_THEMES=['paper','focus','mono','glass','momo','light','dark'],DAY_THEMES=['paper','focus','mono','glass','momo','light'],WALLPAPERS=['lake','coast','forest'],WP_NAMES={lake:'雪山暮色',coast:'橘海落日',forest:'松林晨雾'},THEME_COLORS={paper:'#f5f3ed',focus:'#f4f1ea',mono:'#ffffff',glass:'#0d141e',momo:'#f1f6f5',light:'#ffffff',dark:'#17211b'};
-function readPrefs(){try{const p=JSON.parse(localStorage.getItem(PREFS_KEY)||'{}');return p&&typeof p==='object'&&!Array.isArray(p)?p:{};}catch{return {};}}
-function setAppTheme(theme){if(!ALL_THEMES.includes(theme))theme='paper';const p=readPrefs();p.theme=theme;if(theme!=='dark')p.dayTheme=theme;try{localStorage.setItem(PREFS_KEY,JSON.stringify(p));}catch{}state.theme=theme==='dark'?'dark':'paper';save();applyTheme();}
-function setAppWallpaper(wp){if(!WALLPAPERS.includes(wp))wp='lake';const p=readPrefs();p.wallpaper=wp;try{localStorage.setItem(PREFS_KEY,JSON.stringify(p));}catch{}applyTheme();toast('已切换壁纸：'+(WP_NAMES[wp]||wp));}
-function currentTheme(){const p=readPrefs();if(ALL_THEMES.includes(p.theme))return p.theme;if(state?.theme==='dark')return 'dark';try{const s=JSON.parse(localStorage.getItem(STORAGE)||'null');if(s?.theme==='dark')return 'dark';}catch{}return 'paper';}
-function currentWallpaper(){const p=readPrefs();return WALLPAPERS.includes(p.wallpaper)?p.wallpaper:'lake';}
-function applyTheme(){const t=currentTheme(),w=currentWallpaper();document.documentElement.dataset.theme=t;document.documentElement.dataset.wallpaper=w;$('#theme-button').setAttribute('aria-label',t==='dark'?'切换为日间模式':'切换为夜读模式');$('meta[name="theme-color"]').content=THEME_COLORS[t]||'#f5f3ed';$$('[data-app-theme]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.appTheme===t)));$$('[data-app-wallpaper]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.appWallpaper===w)));}
-function render(){const [view,id]=route();const active=view==='essay'?'library':view;$$('.app-nav a').forEach(a=>{a.classList.toggle('active',a.dataset.nav===active);if(a.dataset.nav===active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});$('#view').innerHTML=view==='today'?renderToday():view==='library'?renderLibrary():view==='notes'?renderNotes():view==='method'?renderMethod():renderEssay(id);applyTheme();document.title=view==='essay'?`${essays.find(e=>e.id===id)?.title||'作文'} · 复习手册`:view==='library'?'作文篇库 · 复习手册':view==='notes'?'学习笔记 · 复习手册':view==='method'?'背诵计划 · 复习手册':'今日学习 · 复习手册';}
-function settings(){ $('#start-date').value=state.start;$('#daily-new').value=state.daily;$('#storage-state').textContent=storageOK?'学习进度与阅读偏好保存在当前浏览器本地存储中，建议定期导出 JSON 备份。':'当前浏览器限制本地保存，请及时导出备份。';$('#settings-dialog').showModal();}
-function timerText(){const left=timerRunning?Math.max(0,timerEnd-Date.now()):timerRemaining;return `${timerRunning?'暂停':'专注'} ${String(Math.floor(left/60000)).padStart(2,'0')}:${String(Math.floor(left/1000)%60).padStart(2,'0')}`;}
-function timerTick(){if(timerRunning&&Date.now()>=timerEnd){timerRunning=false;timerRemaining=20*60000;toast('这一轮专注结束。伸展一下，再决定是否继续。');}$$('.timer-label').forEach(e=>e.textContent=timerText());$('#timer')?.classList.toggle('active',timerRunning);}
-document.addEventListener('click',event=>{
- const b=event.target.closest('button,a');if(!b)return;
- if(b.dataset.essay){event.preventDefault();go(b.dataset.essay);}
- else if(b.dataset.filter){filter=b.dataset.filter;render();}
- else if(b.dataset.noteFilter){noteFilter=b.dataset.noteFilter;render();}
- else if(b.dataset.mode){mode=b.dataset.mode;revealed=false;hints=false;render();}
- else if(b.dataset.cardMode){sentenceMode=b.dataset.cardMode;if(sentenceMode==='recall')shownSentences.clear();syncSentenceView();}
- else if(b.dataset.cardReveal!==undefined){const i=Number(b.dataset.cardReveal);if(shownSentences.has(i))shownSentences.delete(i);else shownSentences.add(i);syncSentenceView();}
- else if(b.dataset.cardSpeak!==undefined){if(!('speechSynthesis'in window)){toast('当前浏览器不支持朗读');return;}const e=essays.find(e=>e.id===route()[1]),card=bodyCards(e)[Number(b.dataset.cardSpeak)];if(!card)return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(card.en);u.lang='en-US';u.rate=.85;u.onerror=()=>toast('朗读不可用，请检查手机浏览器的语音支持');speechSynthesis.speak(u);}
- else if(b.dataset.reveal!==undefined){const p=$('#paragraph-'+b.dataset.reveal);p.hidden=!p.hidden;b.setAttribute('aria-expanded',String(!p.hidden));}
- else if(b.id==='hint-toggle'){hints=!hints;render();}
- else if(b.id==='compare'){revealed=true;render();}
- else if(b.dataset.grade){const id=b.dataset.id;if(!ready(essays.find(e=>e.id===id)))return;undoState=JSON.parse(JSON.stringify(state));state=review(state,id,b.dataset.grade);save();lastResult={id};render();window.scrollTo(0,0);}
- else if(b.id==='undo-review'&&undoState){state=undoState;undoState=null;lastResult=null;save();render();toast('已撤销这次自评');}
- else if(b.id==='next-task'){const t=tasks(essays,state),next=[...t.due,...t.fresh][0];if(next)go(next.id);else location.href='index.html';}
- else if(b.id==='theme-button'){const p=readPrefs(),cur=currentTheme();setAppTheme(cur==='dark'?(DAY_THEMES.includes(p.dayTheme)?p.dayTheme:'paper'):'dark');}
- else if(b.dataset.appTheme){setAppTheme(b.dataset.appTheme);}
- else if(b.dataset.appWallpaper){setAppWallpaper(b.dataset.appWallpaper);}
- else if(b.hasAttribute('data-settings'))settings();
- else if(b.dataset.close){$('#'+b.dataset.close).close();}
- else if(b.id==='focus-toggle'){document.body.classList.add('focus-mode');$('#focus-exit').hidden=false;}
- else if(b.id==='focus-exit'){document.body.classList.remove('focus-mode');b.hidden=true;}
- else if(b.id==='timer'){if(timerRunning){timerRemaining=Math.max(0,timerEnd-Date.now());timerRunning=false;}else{timerEnd=Date.now()+timerRemaining;timerRunning=true;}timerTick();}
- else if(b.id==='timer-reset'){timerRunning=false;timerRemaining=20*60000;timerTick();toast('专注计时已重置');}
- else if(b.id==='speak'){if(!('speechSynthesis'in window)){toast('当前浏览器不支持朗读');return;}speechSynthesis.cancel();const e=essays.find(e=>e.id===route()[1]);const u=new SpeechSynthesisUtterance(paragraphs(e).join('\n'));u.lang='en-US';u.rate=.85;u.onerror=()=>toast('朗读不可用，请检查手机浏览器的语音支持');speechSynthesis.speak(u);}
- else if(b.dataset.supplement){$('#supplement-id').value=b.dataset.supplement;$('#supplement-text').value=state.overrides[b.dataset.supplement]||'';$('#supplement-dialog').showModal();}
- else if(b.id==='export-data'){const blob=new Blob([JSON.stringify(state,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='英语背诵进度-'+dateKey()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
- else if(b.id==='import-data')$('#import-file').click();
+
+function currentWallpaper() {
+  const p = readPrefs();
+  return WALLPAPERS.includes(p.wallpaper) ? p.wallpaper : 'lake';
+}
+
+function currentKpDefault() {
+  const p = readPrefs();
+  return p.kpView === 'all' ? 'all' : 'focus';
+}
+
+function applyTheme() {
+  const t = currentTheme();
+  const w = currentWallpaper();
+  const kpDef = currentKpDefault();
+  document.documentElement.dataset.theme = t;
+  document.documentElement.dataset.wallpaper = w;
+  const mc = $('meta[name="theme-color"]');
+  if (mc) mc.content = THEME_COLORS[t] || '#f6f7f9';
+  const themeBtn = $('#theme-button');
+  if (themeBtn) {
+    themeBtn.setAttribute('aria-label', t === 'dark' ? '切换为日间模式' : '切换为夜读模式');
+  }
+  $$('[data-app-theme]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.appTheme === t)));
+  $$('[data-app-wallpaper]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.appWallpaper === w)));
+  $$('[data-kp-default]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.kpDefault === kpDef)));
+}
+
+function setAppTheme(theme) {
+  if (!ALL_THEMES.includes(theme)) theme = 'paper';
+  const p = readPrefs();
+  p.theme = theme;
+  if (theme !== 'dark') p.dayTheme = theme;
+  writePrefs(p);
+  applyTheme();
+}
+
+function setAppWallpaper(wp) {
+  if (!WALLPAPERS.includes(wp)) wp = 'lake';
+  const p = readPrefs();
+  p.wallpaper = wp;
+  writePrefs(p);
+  applyTheme();
+  showToast('已切换壁纸：' + (WP_NAMES[wp] || wp));
+}
+
+function setKpDefault(view) {
+  const p = readPrefs();
+  p.kpView = view === 'all' ? 'all' : 'focus';
+  writePrefs(p);
+  applyTheme();
+  showToast(p.kpView === 'focus' ? '阅读页默认隐藏已斩考点' : '阅读页默认折叠显示已斩考点');
+}
+
+function storageKeyForUrl(url) {
+  const m = String(url || '').match(/^(chapter|network|architecture|ds|math|linear)-(\d+)\.html$/);
+  if (!m) return '';
+  return m[1] === 'chapter' ? `os-reader-v1-ch${m[2]}` : `notes-${m[1]}-ch${m[2]}`;
+}
+
+function readChapterState(url) {
+  const key = storageKeyForUrl(url);
+  if (!key) return {};
+  try {
+    const raw = JSON.parse(localStorage.getItem(key) || 'null');
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeChapterState(url, nextState) {
+  const key = storageKeyForUrl(url);
+  if (!key) return;
+  try {
+    localStorage.setItem(key, JSON.stringify(nextState));
+  } catch {
+    showToast('本机浏览器限制存储，建议导出 JSON 备份');
+  }
+}
+
+function chapterSummary(url) {
+  const st = readChapterState(url);
+  const ratio = st?.position?.ratio;
+  const pct = Number.isFinite(ratio) && ratio > 0.01 ? Math.min(100, Math.round(ratio * 100)) : null;
+  const kp = st?.kp && typeof st.kp === 'object' ? st.kp : {};
+  let weak = 0;
+  let slashed = 0;
+  for (const item of Object.values(kp)) {
+    if (item && item.s === 'weak') weak++;
+    else if (item && item.s === 'mastered') slashed++;
+  }
+  const lastVisit = Number.isFinite(st.lastVisit) ? st.lastVisit : 0;
+  return { pct, weak, slashed, lastVisit };
+}
+
+function collectAllMarkedPoints() {
+  const weakList = [];
+  const slashedList = [];
+  let visitedChapters = 0;
+  let latestChapter = null;
+
+  for (const subj of catalog) {
+    for (const ch of subj.chapters) {
+      const st = readChapterState(ch.url);
+      const ratio = st?.position?.ratio;
+      if (Number.isFinite(ratio) && ratio > 0.01) visitedChapters++;
+      const lv = Number.isFinite(st.lastVisit) ? st.lastVisit : 0;
+      if (lv > 0 && (!latestChapter || lv > latestChapter.lastVisit)) {
+        latestChapter = { subjectKey: subj.key, subjectTitle: subj.title, chapter: ch, lastVisit: lv };
+      }
+      const kp = st?.kp && typeof st.kp === 'object' ? st.kp : {};
+      for (const [kpId, entry] of Object.entries(kp)) {
+        if (!entry || (entry.s !== 'weak' && entry.s !== 'mastered')) continue;
+        const record = {
+          kpId,
+          title: entry.t || '未命名考点',
+          domId: entry.h || '',
+          updatedAt: Number.isFinite(entry.u) ? entry.u : 0,
+          subjectKey: subj.key,
+          subjectTitle: subj.title,
+          chapterNum: ch.number,
+          chapterTitle: ch.title,
+          chapterUrl: ch.url
+        };
+        if (entry.s === 'weak') weakList.push(record);
+        else slashedList.push(record);
+      }
+    }
+  }
+
+  weakList.sort((a, b) => b.updatedAt - a.updatedAt);
+  slashedList.sort((a, b) => b.updatedAt - a.updatedAt);
+  return { weakList, slashedList, visitedChapters, latestChapter };
+}
+
+function updateNavCounters(stats) {
+  const wCount = stats.weakList.length;
+  const sCount = stats.slashedList.length;
+  const nw = $('#nav-weak-count');
+  const ns = $('#nav-slashed-count');
+  const mw = $('#mobile-weak-count');
+  const ms = $('#mobile-slashed-count');
+  if (nw) { nw.textContent = String(wCount); nw.hidden = wCount === 0; }
+  if (ns) { ns.textContent = String(sCount); ns.hidden = sCount === 0; }
+  if (mw) { mw.textContent = String(wCount); mw.hidden = wCount === 0; }
+  if (ms) { ms.textContent = String(sCount); ms.hidden = sCount === 0; }
+}
+
+function activeView() {
+  const hash = location.hash.replace(/^#/, '');
+  if (hash === 'weak') return 'weak';
+  if (hash === 'slashed') return 'slashed';
+  return 'shelf';
+}
+
+function mindmapUrlFor(subjKey, chapterNum) {
+  const limit = MINDMAP_LIMITS[subjKey];
+  if (limit && chapterNum >= 1 && chapterNum <= limit) {
+    return `${subjKey}-ch${chapterNum}-mindmap.html`;
+  }
+  return '';
+}
+
+function wpQuickBar() {
+  const w = currentWallpaper();
+  return `<div class="wp-quick-bar" role="group" aria-label="快捷切换壁纸">${[
+    ['lake', '雪山'],
+    ['coast', '落日'],
+    ['forest', '松雾']
+  ].map(([k, l]) => `<button type="button" data-app-wallpaper="${k}" aria-pressed="${w === k}">${l}</button>`).join('')}</div>`;
+}
+
+function loadNoteIndex() {
+  if (noteIndex || noteIndexLoading) return;
+  noteIndexLoading = true;
+  fetch('study/notes-index.json?v=2')
+    .then(r => (r.ok ? r.json() : []))
+    .then(d => { noteIndex = Array.isArray(d) ? d : []; })
+    .catch(() => { noteIndex = []; })
+    .finally(() => {
+      noteIndexLoading = false;
+      const hitsEl = $('#note-search-hits');
+      if (hitsEl) hitsEl.innerHTML = renderSearchHits();
+    });
+}
+
+function renderSearchHits() {
+  const q = currentQuery.trim();
+  if (!q) return '';
+  if (!noteIndex) {
+    loadNoteIndex();
+    return '<p class="loading-note">正在检索全库正文与公式…</p>';
+  }
+  const lower = q.toLowerCase();
+  const hits = [];
+  let overflow = false;
+  for (const ch of noteIndex) {
+    if (currentFilter !== 'all' && ch.key !== currentFilter) continue;
+    for (const sec of ch.sections || []) {
+      const hLow = sec.heading.toLowerCase();
+      const tLow = sec.text.toLowerCase();
+      const hHit = hLow.includes(lower);
+      const idx = tLow.indexOf(lower);
+      if (idx === -1 && !hHit) continue;
+      const start = idx >= 0 ? Math.max(0, idx - 26) : 0;
+      const snippet = sec.text.slice(start, start + 110);
+      const at = idx >= 0 ? idx - start : -1;
+      hits.push({
+        hHit,
+        subject: ch.subject,
+        title: ch.title,
+        url: ch.url,
+        id: sec.id,
+        heading: sec.heading,
+        snippet,
+        start,
+        at,
+        len: q.length,
+        more: start + 110 < sec.text.length
+      });
+    }
+  }
+  hits.sort((a, b) => Number(b.hHit) - Number(a.hHit));
+  if (hits.length > 30) {
+    overflow = true;
+    hits.length = 30;
+  }
+  if (!hits.length) return '';
+  return `<section class="hits-section">
+    <div class="track-head">
+      <h2>正文与公式命中</h2>
+      <span class="track-meta">${hits.length}${overflow ? '+' : ''} 处结果</span>
+    </div>
+    <div class="hits-list">${hits.map(h => {
+      const body = h.at >= 0
+        ? `${h.start ? '…' : ''}${esc(h.snippet.slice(0, h.at))}<mark>${esc(h.snippet.slice(h.at, h.at + h.len))}</mark>${esc(h.snippet.slice(h.at + h.len))}${h.more ? '…' : ''}`
+        : esc(h.snippet);
+      return `<a class="hit-item" href="${esc(h.url)}#${esc(h.id)}">
+        <span class="hit-body">
+          <span class="hit-meta">${esc(h.subject)} · ${esc(h.title)}</span>
+          <span class="hit-heading">${esc(h.heading)}</span>
+          <span class="hit-snippet">${body}</span>
+        </span>
+        <span class="hit-arrow" aria-hidden="true">↗</span>
+      </a>`;
+    }).join('')}</div>
+  </section>`;
+}
+
+function chapterMatchesQuery(subj, ch, qLower) {
+  if (!qLower) return true;
+  const mmKw = (MINDMAP_KEYWORDS[subj.key] && MINDMAP_KEYWORDS[subj.key][ch.number]) || '';
+  const hay = `${subj.title} ${SUBJECT_SHORT[subj.key] || ''} ${ch.title} ${mmKw}`.toLowerCase();
+  return hay.includes(qLower);
+}
+
+function renderChapterRow(subj, ch) {
+  const sum = chapterSummary(ch.url);
+  const mmUrl = mindmapUrlFor(subj.key, ch.number);
+  const metaParts = [];
+  if (ch.images > 0) metaParts.push(`<span>${ch.images} 图</span>`);
+  if (ch.tables > 0) metaParts.push(`<span>${ch.tables} 表</span>`);
+  if (!metaParts.length) metaParts.push('<span>公式与正文</span>');
+  if (sum.pct !== null) {
+    metaParts.push(`<span class="stat-pct">${sum.pct >= 98 ? '已读完' : `已读 ${sum.pct}%`}</span>`);
+  }
+  if (sum.weak > 0) {
+    metaParts.push(`<span class="stat-weak">不熟练 ${sum.weak}</span>`);
+  }
+  if (sum.slashed > 0) {
+    metaParts.push(`<span class="stat-slashed">已斩 ${sum.slashed}</span>`);
+  }
+
+  return `<div class="chapter-row">
+    <span class="ch-num">${String(ch.number).padStart(2, '0')}</span>
+    <a class="ch-link" href="${esc(ch.url)}">
+      <span class="ch-title">${esc(ch.title)}</span>
+      <span class="ch-meta">${metaParts.join('')}</span>
+    </a>
+    ${mmUrl ? `<a class="ch-mm-link" href="${esc(mmUrl)}" title="打开本章思维导图白板">导图 ↗</a>` : ''}
+  </div>`;
+}
+
+function renderSubjectSheet(subj, chapters, twoCol) {
+  let weakSum = 0;
+  let slashedSum = 0;
+  for (const ch of subj.chapters) {
+    const s = chapterSummary(ch.url);
+    weakSum += s.weak;
+    slashedSum += s.slashed;
+  }
+  const unit = subj.key === 'math' ? '讲' : subj.key === 'linear' ? '讲' : '章';
+  const countBits = [`${subj.chapters.length} ${unit}`];
+  if (MINDMAP_LIMITS[subj.key]) countBits.push(`${MINDMAP_LIMITS[subj.key]} 导图`);
+  if (weakSum > 0) countBits.push(`不熟练 ${weakSum}`);
+  if (slashedSum > 0) countBits.push(`已斩 ${slashedSum}`);
+
+  return `<section class="subject-sheet">
+    <div class="subject-sheet-head">
+      <h3>${esc(subj.title)}</h3>
+      <span class="subject-sheet-stat">${countBits.join(' · ')}</span>
+    </div>
+    <div class="chapter-list${twoCol ? ' two-col' : ''}">
+      ${chapters.map(ch => renderChapterRow(subj, ch)).join('')}
+    </div>
+  </section>`;
+}
+
+function renderShelfGrid() {
+  const qLower = currentQuery.trim().toLowerCase();
+  const byKey = new Map(catalog.map(s => [s.key, s]));
+
+  if (currentFilter !== 'all') {
+    const subj = byKey.get(currentFilter);
+    if (!subj) return '';
+    const matched = subj.chapters.filter(ch => chapterMatchesQuery(subj, ch, qLower));
+    if (!matched.length) {
+      return currentQuery.trim() ? '' : '<div class="empty-state"><h2>没有匹配的章节</h2><p>换一个关键词试试看。</p></div>';
+    }
+    return `<div class="subject-single">${renderSubjectSheet(subj, matched, matched.length >= 6)}</div>`;
+  }
+
+  const parts = [];
+  const csSheets = [];
+  let csChTotal = 0;
+  for (const k of TRACK_408) {
+    const subj = byKey.get(k);
+    if (!subj) continue;
+    csChTotal += subj.chapters.length;
+    const matched = subj.chapters.filter(ch => chapterMatchesQuery(subj, ch, qLower));
+    if (matched.length) csSheets.push(renderSubjectSheet(subj, matched, false));
+  }
+  if (csSheets.length) {
+    parts.push(`<section class="track-section" aria-label="408 计算机专业课">
+      <div class="track-head">
+        <h2>408 计算机专业课</h2>
+        <span class="track-meta">4 科 · ${csChTotal} 章 · 18 幅导图</span>
+      </div>
+      <div class="subject-grid-408">${csSheets.join('')}</div>
+    </section>`);
+  }
+
+  const mathSheets = [];
+  let mathChTotal = 0;
+  for (const k of TRACK_MATH) {
+    const subj = byKey.get(k);
+    if (!subj) continue;
+    mathChTotal += subj.chapters.length;
+    const matched = subj.chapters.filter(ch => chapterMatchesQuery(subj, ch, qLower));
+    if (matched.length) mathSheets.push(renderSubjectSheet(subj, matched, matched.length >= 4));
+  }
+  if (mathSheets.length) {
+    parts.push(`<section class="track-section" aria-label="考研数学二强化">
+      <div class="track-head">
+        <h2>考研数学二强化</h2>
+        <span class="track-meta">高数与线代 · ${mathChTotal} 讲</span>
+      </div>
+      <div class="subject-stack-math">${mathSheets.join('')}</div>
+    </section>`);
+  }
+
+  if (!parts.length && !qLower) {
+    return '<div class="empty-state"><h2>没有找到笔记目录</h2><p>请刷新页面重试。</p></div>';
+  }
+  return parts.join('');
+}
+
+function renderShelfView(stats) {
+  let ctaHtml = '';
+  if (stats.latestChapter) {
+    const { subjectKey, chapter } = stats.latestChapter;
+    const label = `${SUBJECT_SHORT[subjectKey] || ''} · ${chapter.title}`;
+    ctaHtml = `<a class="head-cta" href="${esc(chapter.url)}">继续上次阅读：${esc(label.slice(0, 18))}${label.length > 18 ? '…' : ''} ↗</a>`;
+  } else if (stats.weakList.length > 0) {
+    ctaHtml = `<a class="head-cta" href="#weak">集中攻克 ${stats.weakList.length} 个薄弱考点 →</a>`;
+  }
+
+  const tabs = [
+    ['all', '全部'],
+    ['os', '操作系统'],
+    ['network', '计算机网络'],
+    ['architecture', '组成原理'],
+    ['ds', '数据结构'],
+    ['math', '高等数学'],
+    ['linear', '线性代数']
+  ];
+
+  const leadBits = ['408 四科与数学二强化全章节及思维导图，支持逐考点斩除隐藏与不熟练标记。'];
+  if (stats.slashedList.length || stats.weakList.length) {
+    leadBits.push(`当前累计已斩 ${stats.slashedList.length} 处、标记不熟练 ${stats.weakList.length} 处。`);
+  }
+
+  return `${wpQuickBar()}
+  <header class="page-head">
+    <div class="page-head-copy">
+      <h1>数学二与 408 复盘手册</h1>
+      <p class="page-lead">${esc(leadBits.join(''))}</p>
+    </div>
+    ${ctaHtml}
+  </header>
+
+  <div class="control-bar">
+    <div class="seg-control" role="group" aria-label="按科目筛选">
+      ${tabs.map(([k, l]) => `<button type="button" data-note-filter="${k}" aria-pressed="${currentFilter === k}">${l}</button>`).join('')}
+    </div>
+    <div class="search-wrap">
+      <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="7"/>
+        <path d="m16.5 16.5 4.5 4.5"/>
+      </svg>
+      <input class="search-input" id="note-search" type="search" aria-label="搜索章节、考点或公式" placeholder="搜章节、考点、公式…" value="${esc(currentQuery)}">
+      <span class="search-kbd" aria-hidden="true">/</span>
+    </div>
+  </div>
+
+  <div id="note-grid">${renderShelfGrid()}</div>
+  <div id="note-search-hits">${renderSearchHits()}</div>`;
+}
+
+function renderGroupedPointsView(mode, items, subjectFilter) {
+  const isWeak = mode === 'weak';
+  const filtered = subjectFilter === 'all' ? items : items.filter(x => x.subjectKey === subjectFilter);
+  const grouped = new Map();
+  for (const item of filtered) {
+    const gKey = `${item.subjectKey}::${item.chapterUrl}`;
+    if (!grouped.has(gKey)) {
+      grouped.set(gKey, {
+        subjectTitle: item.subjectTitle,
+        chapterTitle: item.chapterTitle,
+        chapterUrl: item.chapterUrl,
+        chapterNum: item.chapterNum,
+        items: []
+      });
+    }
+    grouped.get(gKey).items.push(item);
+  }
+
+  const tabs = [
+    ['all', `全部 (${items.length})`],
+    ...catalog
+      .map(s => {
+        const count = items.filter(x => x.subjectKey === s.key).length;
+        return count > 0 ? [s.key, `${SUBJECT_SHORT[s.key] || s.title} (${count})`] : null;
+      })
+      .filter(Boolean)
+  ];
+
+  const listHtml = grouped.size
+    ? `<div class="kp-group-list">${[...grouped.values()].map(g => `
+        <section class="kp-group-sheet">
+          <div class="kp-group-head">
+            <div class="kp-group-title">
+              <strong>${esc(g.chapterTitle)}</strong>
+              <span>${esc(g.subjectTitle)} · ${g.items.length} 项</span>
+            </div>
+            <a class="kp-group-link" href="${esc(g.chapterUrl)}${isWeak ? '?filter=weak' : ''}">${isWeak ? '只看本章薄弱 ↗' : '打开本章 ↗'}</a>
+          </div>
+          <div>${g.items.map(it => {
+            const targetHref = it.domId ? `${it.chapterUrl}#${encodeURIComponent(it.domId)}` : it.chapterUrl;
+            return `<div class="kp-item-row">
+              <a class="kp-item-link" href="${esc(targetHref)}">
+                <span class="kp-item-dot ${isWeak ? 'is-weak' : 'is-slashed'}" aria-hidden="true"></span>
+                <span class="kp-item-title">${esc(it.title)}</span>
+              </a>
+              <div class="kp-item-actions">
+                ${isWeak
+                  ? `<button type="button" class="kp-act-btn is-slash" data-kp-op="slash" data-ch-url="${esc(it.chapterUrl)}" data-kp-id="${esc(it.kpId)}">已攻克 · 斩</button>
+                     <button type="button" class="kp-act-btn" data-kp-op="clear" data-ch-url="${esc(it.chapterUrl)}" data-kp-id="${esc(it.kpId)}">移出</button>`
+                  : `<button type="button" class="kp-act-btn is-restore" data-kp-op="clear" data-ch-url="${esc(it.chapterUrl)}" data-kp-id="${esc(it.kpId)}">恢复显示</button>`
+                }
+              </div>
+            </div>`;
+          }).join('')}</div>
+        </section>
+      `).join('')}</div>`
+    : `<div class="empty-state">
+        <h2>${isWeak ? '当前没有不熟练的考点' : '还没有已斩的考点'}</h2>
+        <p>${isWeak
+          ? '阅读任意 408 或数学二章节时，点击考点右侧的「不熟练」按钮，它就会自动汇集到这里供你考前集中突破。'
+          : '阅读章节时，对已经稳握的考点点击「斩」即可隐藏折叠，让你把注意力全部留在核心盲区。'}</p>
+        <a class="btn-primary" href="#shelf">回到笔记书架</a>
+      </div>`;
+
+  return `${wpQuickBar()}
+  <header class="page-head">
+    <div class="page-head-copy">
+      <h1>${isWeak ? '薄弱考点清单' : '已斩知识点归档'}</h1>
+      <p class="page-lead">${isWeak
+        ? '跨 408 与数学二全库汇总你标记为「不熟练」的考点，点击条目直达原笔记对应段落。'
+        : '所有你标记为熟练并斩除隐藏的考点都收敛于此，随时可恢复显示或回看。'}</p>
+    </div>
+    ${items.length ? `<a class="head-cta" href="#shelf">返回书架继续复盘</a>` : ''}
+  </header>
+
+  ${items.length ? `<div class="control-bar">
+    <div class="seg-control" role="group" aria-label="按科目筛选">
+      ${tabs.map(([k, l]) => `<button type="button" data-sub-filter="${k}" data-sub-mode="${mode}" aria-pressed="${subjectFilter === k}">${l}</button>`).join('')}
+    </div>
+  </div>` : ''}
+
+  ${listHtml}`;
+}
+
+function updateKpRecord(chUrl, kpId, nextState) {
+  const st = readChapterState(chUrl);
+  if (!st.kp || typeof st.kp !== 'object') return;
+  const prev = st.kp[kpId] ? { ...st.kp[kpId] } : null;
+  if (!prev) return;
+  if (nextState === 'clear') {
+    delete st.kp[kpId];
+  } else {
+    st.kp[kpId] = { ...prev, s: nextState, u: Date.now() };
+  }
+  writeChapterState(chUrl, st);
+  render();
+  const msg = nextState === 'mastered'
+    ? `已斩「${prev.t}」，移入已斩归档`
+    : prev.s === 'mastered'
+      ? `已恢复「${prev.t}」显示`
+      : `已将「${prev.t}」移出薄弱清单`;
+  showToast(msg, () => {
+    const cur = readChapterState(chUrl);
+    if (!cur.kp || typeof cur.kp !== 'object') cur.kp = {};
+    cur.kp[kpId] = prev;
+    writeChapterState(chUrl, cur);
+    render();
+  });
+}
+
+function render() {
+  const view = activeView();
+  const stats = collectAllMarkedPoints();
+  updateNavCounters(stats);
+
+  $$('[data-nav]').forEach(a => {
+    const isAct = a.dataset.nav === view;
+    a.classList.toggle('active', isAct);
+    if (isAct) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
+
+  const container = $('#view');
+  if (view === 'weak') {
+    container.innerHTML = renderGroupedPointsView('weak', stats.weakList, weakSubjectFilter);
+    document.title = '薄弱考点 · 复习手册';
+  } else if (view === 'slashed') {
+    container.innerHTML = renderGroupedPointsView('slashed', stats.slashedList, slashedSubjectFilter);
+    document.title = '已斩归档 · 复习手册';
+  } else {
+    container.innerHTML = renderShelfView(stats);
+    document.title = '复习手册 · 408 与数学二';
+  }
+  applyTheme();
+}
+
+function buildBackupPayload() {
+  const chapters = {};
+  const mindmaps = {};
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k) continue;
+      if (/^(?:os-reader-v1-ch|notes-(?:network|architecture|ds|math|linear)-ch)\d+$/.test(k)) {
+        try { chapters[k] = JSON.parse(localStorage.getItem(k)); } catch {}
+      } else if (/^notes-[a-z]+-ch\d+-mindmap-v1$/.test(k)) {
+        try { mindmaps[k] = JSON.parse(localStorage.getItem(k)); } catch {}
+      }
+    }
+  } catch {}
+  let sidebarCollapsed = '0';
+  try { sidebarCollapsed = localStorage.getItem(SIDEBAR_KEY) || '0'; } catch {}
+  return {
+    version: 2,
+    kind: 'kaoyan-study-notes-backup',
+    exportedAt: new Date().toISOString(),
+    prefs: readPrefs(),
+    sidebarCollapsed,
+    chapters,
+    mindmaps
+  };
+}
+
+function validateBackupPayload(raw) {
+  if (!raw || typeof raw !== 'object' || raw.kind !== 'kaoyan-study-notes-backup' || raw.version !== 2) {
+    throw new Error('备份文件格式不受支持（需要新版复习手册 JSON 备份）');
+  }
+  const chapters = raw.chapters && typeof raw.chapters === 'object' ? raw.chapters : {};
+  const mindmaps = raw.mindmaps && typeof raw.mindmaps === 'object' ? raw.mindmaps : {};
+  let weakCount = 0;
+  let slashedCount = 0;
+  const cleanChapters = {};
+  for (const [k, v] of Object.entries(chapters)) {
+    if (!/^(?:os-reader-v1-ch|notes-(?:network|architecture|ds|math|linear)-ch)\d+$/.test(k)) continue;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+    cleanChapters[k] = v;
+    if (v.kp && typeof v.kp === 'object') {
+      for (const item of Object.values(v.kp)) {
+        if (item?.s === 'weak') weakCount++;
+        else if (item?.s === 'mastered') slashedCount++;
+      }
+    }
+  }
+  const cleanMindmaps = {};
+  for (const [k, v] of Object.entries(mindmaps)) {
+    if (!/^notes-[a-z]+-ch\d+-mindmap-v1$/.test(k)) continue;
+    if (!v || typeof v !== 'object') continue;
+    cleanMindmaps[k] = v;
+  }
+  return {
+    prefs: raw.prefs && typeof raw.prefs === 'object' ? raw.prefs : null,
+    sidebarCollapsed: raw.sidebarCollapsed === '1' ? '1' : '0',
+    chapters: cleanChapters,
+    mindmaps: cleanMindmaps,
+    summary: {
+      chapters: Object.keys(cleanChapters).length,
+      mindmaps: Object.keys(cleanMindmaps).length,
+      weakCount,
+      slashedCount
+    }
+  };
+}
+
+function openSettings() {
+  const stats = collectAllMarkedPoints();
+  const stateEl = $('#storage-state');
+  if (stateEl) {
+    stateEl.textContent = `当前本机已保存 ${stats.visitedChapters} 章阅读进度、${stats.slashedList.length} 处已斩考点、${stats.weakList.length} 处不熟练标记。`;
+  }
+  applyTheme();
+  $('#settings-dialog').showModal();
+}
+
+document.addEventListener('click', event => {
+  const btn = event.target.closest('button, a');
+  if (!btn) return;
+
+  if (btn.dataset.noteFilter) {
+    currentFilter = btn.dataset.noteFilter;
+    render();
+  } else if (btn.dataset.subFilter) {
+    if (btn.dataset.subMode === 'weak') weakSubjectFilter = btn.dataset.subFilter;
+    else slashedSubjectFilter = btn.dataset.subFilter;
+    render();
+  } else if (btn.dataset.kpOp) {
+    const op = btn.dataset.kpOp === 'slash' ? 'mastered' : 'clear';
+    updateKpRecord(btn.dataset.chUrl, btn.dataset.kpId, op);
+  } else if (btn.id === 'theme-button') {
+    const p = readPrefs();
+    const cur = currentTheme();
+    setAppTheme(cur === 'dark' ? (DAY_THEMES.includes(p.dayTheme) ? p.dayTheme : 'paper') : 'dark');
+  } else if (btn.dataset.appTheme) {
+    setAppTheme(btn.dataset.appTheme);
+  } else if (btn.dataset.appWallpaper) {
+    setAppWallpaper(btn.dataset.appWallpaper);
+  } else if (btn.dataset.kpDefault) {
+    setKpDefault(btn.dataset.kpDefault);
+  } else if (btn.hasAttribute('data-settings')) {
+    openSettings();
+  } else if (btn.dataset.close) {
+    $('#' + btn.dataset.close)?.close();
+  } else if (btn.id === 'export-data') {
+    const payload = buildBackupPayload();
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `复习手册备份-${dateStamp()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast('已导出全站复习记录备份');
+  } else if (btn.id === 'import-data') {
+    $('#import-file').click();
+  }
 });
-document.addEventListener('input',event=>{if(event.target.id==='library-search'){query=event.target.value;$('#library-grid').innerHTML=libraryItems().map(card).join('')||'<p class="empty">没有找到这个话题。</p>';}if(event.target.id==='note-search'){noteQuery=event.target.value;const hitsHtml=noteSearchHits();$('#note-grid').innerHTML=noteGrid();const hitsEl=$('#note-search-hits');if(hitsEl)hitsEl.innerHTML=hitsHtml;}if(event.target.id==='draft'){const id=route()[1];state.drafts[id]=event.target.value;save();$('#draft-count').textContent=(event.target.value.match(/[A-Za-z]+(?:['’-][A-Za-z]+)*/g)?.length||0)+' 词';}});
-$('#settings-form').addEventListener('submit',event=>{event.preventDefault();const start=$('#start-date').value;if(!start)return;state.start=start;state.daily=Number($('#daily-new').value);save();$('#settings-dialog').close();render();toast('计划设置已更新，既有复习记录保留');});
-$('#supplement-form').addEventListener('submit',event=>{event.preventDefault();const id=$('#supplement-id').value,text=$('#supplement-text').value.trim();if(text.split(/\s+/).length<40){toast('请补录完整英文范文，至少 40 个词');return;}state.overrides[id]=text;save();$('#supplement-dialog').close();render();toast('已在本浏览器补录，请核对原文');});
-$('#import-file').addEventListener('change',async event=>{const file=event.target.files[0];if(!file)return;try{if(file.size>3000000)throw new Error('文件过大');const imported=importState(JSON.parse(await file.text()),essays.map(e=>e.id));$('#import-preview').textContent=`备份包含 ${Object.keys(imported.progress).length} 篇记录、${Object.keys(imported.drafts).length} 份草稿。导入将替换当前浏览器的英语背诵记录，建议先导出当前记录。`;window.pendingStudyImport=imported;$('#import-dialog').showModal();}catch(err){toast('无法导入：'+err.message);}event.target.value='';});
-$('#confirm-import').addEventListener('click',()=>{if(!window.pendingStudyImport)return;state=window.pendingStudyImport;window.pendingStudyImport=null;save();$('#import-dialog').close();$('#settings-dialog').close();lastResult=null;render();toast('备份已导入');});
-window.addEventListener('hashchange',()=>{lastResult=null;mode='sentence';sentenceMode='recall';shownSentences.clear();revealed=false;render();window.scrollTo(0,0);});
+
+document.addEventListener('input', event => {
+  if (event.target.id === 'note-search') {
+    currentQuery = event.target.value;
+    const grid = $('#note-grid');
+    if (grid) grid.innerHTML = renderShelfGrid();
+    const hits = $('#note-search-hits');
+    if (hits) hits.innerHTML = renderSearchHits();
+  }
+});
+
+document.addEventListener('keydown', event => {
+  if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    const tag = document.activeElement?.tagName;
+    if (tag !== 'INPUT' && tag !== 'TEXTAREA' && !document.querySelector('dialog[open]')) {
+      const search = $('#note-search');
+      if (search) {
+        event.preventDefault();
+        search.focus();
+      }
+    }
+  } else if (event.key === 'Escape' && document.activeElement?.id === 'note-search' && currentQuery) {
+    currentQuery = '';
+    document.activeElement.value = '';
+    render();
+  }
+});
+
+$$('dialog').forEach(dialog => {
+  dialog.addEventListener('click', event => {
+    const rect = dialog.getBoundingClientRect();
+    if (event.target === dialog && (
+      event.clientX < rect.left || event.clientX > rect.right ||
+      event.clientY < rect.top || event.clientY > rect.bottom
+    )) {
+      dialog.close();
+    }
+  });
+});
+
+$('#import-file').addEventListener('change', async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    if (file.size > 5000000) throw new Error('文件体积超过 5 MB 限制');
+    const parsed = validateBackupPayload(JSON.parse(await file.text()));
+    pendingImport = parsed;
+    $('#import-preview').textContent = `备份包含 ${parsed.summary.chapters} 个章节状态、${parsed.summary.slashedCount} 处已斩考点、${parsed.summary.weakCount} 处不熟练标记以及 ${parsed.summary.mindmaps} 份导图记录。导入将覆盖当前浏览器中的同名章节记录。`;
+    $('#import-dialog').showModal();
+  } catch (err) {
+    showToast('无法导入：' + err.message);
+  }
+  event.target.value = '';
+});
+
+$('#confirm-import').addEventListener('click', () => {
+  if (!pendingImport) return;
+  try {
+    if (pendingImport.prefs) writePrefs(pendingImport.prefs);
+    localStorage.setItem(SIDEBAR_KEY, pendingImport.sidebarCollapsed);
+    for (const [k, v] of Object.entries(pendingImport.chapters)) {
+      localStorage.setItem(k, JSON.stringify(v));
+    }
+    for (const [k, v] of Object.entries(pendingImport.mindmaps)) {
+      localStorage.setItem(k, JSON.stringify(v));
+    }
+  } catch {
+    showToast('部分记录未能写入浏览器本地存储');
+  }
+  pendingImport = null;
+  $('#import-dialog').close();
+  $('#settings-dialog').close();
+  render();
+  showToast('全站复习记录已恢复');
+});
+
+window.addEventListener('hashchange', () => {
+  render();
+  window.scrollTo(0, 0);
+});
+
+window.addEventListener('storage', () => render());
+window.addEventListener('pageshow', event => {
+  if (event.persisted) render();
+});
+
 applyTheme();
-async function boot(){try{const [r,n,c]=await Promise.all([fetch('study/essays.json?v=1'),fetch('study/notes.json?v=1'),fetch('study/sentences.json?v=1').catch(()=>({ok:false}))]);if(!r.ok||!n.ok)throw new Error('资料尚未加载');data=await r.json();data.notes=await n.json();sentenceCards=c.ok?await c.json():{};essays=data.essays;try{const raw=localStorage.getItem(STORAGE);state=raw?importState(JSON.parse(raw),essays.map(e=>e.id)):initialState();}catch{try{const raw=localStorage.getItem(STORAGE);if(raw)localStorage.setItem(STORAGE+'-recovery',raw);}catch{}state=initialState();storageOK=false;}save();$('#date-display').textContent=new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'});render();setInterval(timerTick,1000);setInterval(()=>{if(route()[0]==='today'&&!document.querySelector('dialog[open]'))render();},30000);}catch(err){$('#view').innerHTML=`<h1>资料加载遇到了问题</h1><p>${esc(err.message)}。请联网刷新后重试。</p>`;}}
+
+async function boot() {
+  try {
+    const res = await fetch('study/notes.json?v=2');
+    if (!res.ok) throw new Error('笔记索引加载失败');
+    catalog = await res.json();
+    chapterMap = new Map();
+    for (const s of catalog) {
+      for (const ch of s.chapters) chapterMap.set(ch.url, { subject: s, chapter: ch });
+    }
+    render();
+  } catch (err) {
+    $('#view').innerHTML = `<div class="empty-state"><h2>资料加载遇到问题</h2><p>${esc(err.message)}，请刷新页面重试。</p></div>`;
+  }
+}
+
 boot();
