@@ -201,6 +201,8 @@
   const atomByEl = new Map();
   const seenKeyCounts = new Map();
   const parentLiGroups = [];
+  const tableGroups = [];
+  const calloutTableChildren = new Map();
 
   const allocKey = base => {
     const occ = (seenKeyCounts.get(base) || 0) + 1;
@@ -305,9 +307,9 @@
     }
   }
 
-  // 2. Collect Fine-Grained Atomic Knowledge Items (callout, leaf li, li-lead, standalone p, tbody tr)
+  // 2. Collect Fine-Grained Atomic Knowledge Items (callout, leaf li, li-lead, standalone p, ALL tbody tr)
   let atomSeq = 0;
-  const registerAtom = (kind, el, topIdx, rawSnippet, parentLi) => {
+  const registerAtom = (kind, el, topIdx, rawSnippet, parentLis, parentTableBlock, parentCallout) => {
     const clean = cleanKpTitle(rawSnippet);
     if (!clean || clean.length < 4) return null;
     const enclosingSections = sections.filter(s => topIdx > s.startIdx && topIdx < s.endIdx);
@@ -331,7 +333,9 @@
       shortText: snippet,
       el,
       topIdx,
-      parentLi: parentLi || null,
+      parentLis: Array.isArray(parentLis) ? parentLis : [],
+      parentTableBlock: parentTableBlock || null,
+      parentCallout: parentCallout || null,
       enclosingSections,
       ancestorNodes: findAncestors(topIdx),
       btnWeak: null,
@@ -343,24 +347,59 @@
     return atom;
   };
 
+  const registerTableBlock = (blockEl, topIdx, parentLis, parentCallout) => {
+    const rows = [...blockEl.querySelectorAll(':scope > .table-scroll > table > tbody > tr')];
+    const rowAtoms = [];
+    rows.forEach(tr => {
+      const cells = [...tr.children].slice(0, 2).map(td => fastText(td)).filter(Boolean);
+      const txt = cells.join(' · ') || fastText(tr);
+      if (txt.length >= 4) {
+        const a = registerAtom('tr', tr, topIdx, txt, parentLis, blockEl, parentCallout);
+        if (a) rowAtoms.push(a);
+      }
+    });
+    if (rowAtoms.length) {
+      tableGroups.push({ block: blockEl, topIdx, parentLis: parentLis || [], parentCallout: parentCallout || null, rowAtoms });
+    }
+    return rowAtoms;
+  };
+
+  const registerCallout = (calloutEl, topIdx, parentLis) => {
+    const summary = calloutEl.querySelector(':scope > summary');
+    const titleEl = summary?.querySelector('.callout-title');
+    const txt = fastText(titleEl || summary);
+    const atom = registerAtom('callout', calloutEl, topIdx, txt, parentLis, null, null);
+    if (atom && summary) {
+      const ctrls = makeInlineButtons(atom, (it, st) => toggleItemState(it, st));
+      atom.btnWeak = ctrls.btnWeak;
+      atom.btnSlash = ctrls.btnSlash;
+      const chev = summary.querySelector('.chevron');
+      if (chev) summary.insertBefore(ctrls.actions, chev);
+      else summary.append(ctrls.actions);
+    }
+    const innerTables = [...calloutEl.querySelectorAll('.table-block')];
+    const nestedRows = [];
+    innerTables.forEach(tb => {
+      nestedRows.push(...registerTableBlock(tb, topIdx, parentLis, atom));
+    });
+    if (atom && nestedRows.length) calloutTableChildren.set(atom, nestedRows);
+    return atom ? [atom, ...nestedRows] : nestedRows;
+  };
+
+  const isCompoundLiChild = c => (
+    c.tagName === 'UL' ||
+    c.tagName === 'OL' ||
+    c.classList.contains('table-block') ||
+    (c.tagName === 'DETAILS' && c.classList.contains('callout'))
+  );
+
   for (let i = 0; i < articleChildren.length; i++) {
     if (childRanks[i] > 0) continue;
     const el = articleChildren[i];
     const tag = el.tagName;
 
     if (tag === 'DETAILS' && el.classList.contains('callout')) {
-      const summary = el.querySelector(':scope > summary');
-      const titleEl = summary?.querySelector('.callout-title');
-      const txt = fastText(titleEl || summary);
-      const atom = registerAtom('callout', el, i, txt, null);
-      if (atom && summary) {
-        const ctrls = makeInlineButtons(atom, (it, st) => toggleItemState(it, st));
-        atom.btnWeak = ctrls.btnWeak;
-        atom.btnSlash = ctrls.btnSlash;
-        const chev = summary.querySelector('.chevron');
-        if (chev) summary.insertBefore(ctrls.actions, chev);
-        else summary.append(ctrls.actions);
-      }
+      registerCallout(el, i, []);
       continue;
     }
 
@@ -369,62 +408,77 @@
       const nextTag = articleChildren[i + 1]?.tagName;
       const isShortIntro = txt.length <= 28 && /[：:]$/.test(txt) && (nextTag === 'UL' || nextTag === 'OL' || articleChildren[i + 1]?.classList.contains('table-block'));
       if (txt.length >= 10 && !isShortIntro) {
-        registerAtom('p', el, i, txt, null);
+        registerAtom('p', el, i, txt, [], null, null);
       }
       continue;
     }
 
     if (tag === 'UL' || tag === 'OL') {
       if (el.classList.contains('contains-task-list')) continue;
-      const walkList = (listEl, outerParentLi) => {
+      const walkList = (listEl, outerParentLis) => {
         for (const li of listEl.children) {
           if (li.tagName !== 'LI' || li.classList.contains('task-list-item')) continue;
-          const nestedLists = [...li.children].filter(c => c.tagName === 'UL' || c.tagName === 'OL');
-          if (nestedLists.length === 0) {
+          const compoundKids = [...li.children].filter(isCompoundLiChild);
+          if (compoundKids.length === 0) {
             const txt = fastText(li);
-            if (txt.length >= 4) registerAtom('li', li, i, txt, outerParentLi);
-          } else {
-            // Separate leading content from nested sub-lists so parent & sub-items never conflict in opacity
-            const leadNodes = [];
-            for (const c of [...li.childNodes]) {
-              if (c.nodeType === 1 && (c.tagName === 'UL' || c.tagName === 'OL')) break;
-              leadNodes.push(c);
+            if (txt.length >= 4) registerAtom('li', li, i, txt, outerParentLis, null, null);
+            continue;
+          }
+
+          // Compound <li> containing nested lists, tables, and/or callouts: split cleanly so every row & sub-bullet is independent!
+          const nextParentLis = [...outerParentLis, li];
+          const groupAtoms = [];
+          const hasTableChild = compoundKids.some(c => c.classList.contains('table-block'));
+
+          // Collect leading nodes before first compound child
+          const leadNodes = [];
+          for (const n of [...li.childNodes]) {
+            if (n.nodeType === 1 && isCompoundLiChild(n)) break;
+            leadNodes.push(n);
+          }
+          if (leadNodes.length) {
+            const probe = document.createElement('div');
+            leadNodes.forEach(n => probe.append(n));
+            const leadTxt = fastText(probe);
+            const isTableTitleLead = hasTableChild && /[：:]$/.test(leadTxt);
+            if (leadTxt.length >= 18 && !isTableTitleLead) {
+              probe.className = 'kp-li-lead';
+              li.insertBefore(probe, li.firstChild);
+              const leadAtom = registerAtom('li-lead', probe, i, leadTxt, nextParentLis, null, null);
+              if (leadAtom) groupAtoms.push(leadAtom);
+            } else if (leadTxt.length > 0) {
+              const lbl = document.createElement('span');
+              lbl.className = 'kp-li-label';
+              while (probe.firstChild) lbl.append(probe.firstChild);
+              li.insertBefore(lbl, li.firstChild);
             }
-            const groupAtoms = [];
-            if (leadNodes.length) {
-              const probe = document.createElement('div');
-              leadNodes.forEach(n => probe.append(n));
-              const leadTxt = fastText(probe);
-              if (leadTxt.length >= 18) {
-                probe.className = 'kp-li-lead';
-                li.insertBefore(probe, li.firstChild);
-                const leadAtom = registerAtom('li-lead', probe, i, leadTxt, li);
-                if (leadAtom) groupAtoms.push(leadAtom);
-              } else {
-                const lbl = document.createElement('span');
-                lbl.className = 'kp-li-label';
-                while (probe.firstChild) lbl.append(probe.firstChild);
-                li.insertBefore(lbl, li.firstChild);
+          }
+
+          const beforeCount = atoms.length;
+          for (const child of [...li.children]) {
+            if (child.tagName === 'UL' || child.tagName === 'OL') {
+              walkList(child, nextParentLis);
+            } else if (child.classList.contains('table-block')) {
+              registerTableBlock(child, i, nextParentLis, null);
+            } else if (child.tagName === 'DETAILS' && child.classList.contains('callout')) {
+              registerCallout(child, i, nextParentLis);
+            } else if (child.tagName === 'P' && !child.classList.contains('kp-li-lead')) {
+              const pTxt = fastText(child);
+              if (pTxt.length >= 10 && !/[：:]$/.test(pTxt)) {
+                registerAtom('p', child, i, pTxt, nextParentLis, null, null);
               }
             }
-            const beforeCount = atoms.length;
-            nestedLists.forEach(nl => walkList(nl, li));
-            for (let k = beforeCount; k < atoms.length; k++) groupAtoms.push(atoms[k]);
-            parentLiGroups.push({ li, topIdx: i, childAtoms: groupAtoms });
           }
+          for (let k = beforeCount; k < atoms.length; k++) groupAtoms.push(atoms[k]);
+          parentLiGroups.push({ li, topIdx: i, childAtoms: groupAtoms });
         }
       };
-      walkList(el, null);
+      walkList(el, []);
       continue;
     }
 
     if (el.classList.contains('table-block')) {
-      const rows = [...el.querySelectorAll('tbody > tr')];
-      rows.forEach(tr => {
-        const cells = [...tr.children].slice(0, 2).map(td => fastText(td)).filter(Boolean);
-        const txt = cells.join(' · ') || fastText(tr);
-        if (txt.length >= 4) registerAtom('tr', tr, i, txt, null);
-      });
+      registerTableBlock(el, i, [], null);
     }
   }
 
@@ -672,9 +726,20 @@
     const prev = state.kp[item.id] ? { ...state.kp[item.id] } : null;
     const curStatus = prev?.s || '';
 
-    // If user clicks "恢复" on an atom that is only dimmed via a slashed parent section, un-dim isn't enough unless we clear parent or mark explicitly
+    // If user clicks "恢复" on an atom that is only dimmed via a slashed parent callout or section, restore that parent cleanly
     if (targetState === 'mastered' && curStatus !== 'mastered' && item.kind !== 'section' && item.el.classList.contains('kp-dimmed')) {
-      // Un-slash the nearest mastered enclosing section so user isn't stuck
+      if (item.parentCallout && getDirectStatus(item.parentCallout) === 'mastered') {
+        const prevC = { ...state.kp[item.parentCallout.id] };
+        delete state.kp[item.parentCallout.id];
+        persist();
+        reconcileKp();
+        toast(`已恢复所在卡片「${item.parentCallout.shortText.slice(0, 18)}」`, () => {
+          state.kp[item.parentCallout.id] = prevC;
+          persist();
+          reconcileKp();
+        });
+        return;
+      }
       const mSec = [...item.enclosingSections].reverse().find(s => getDirectStatus(s) === 'mastered');
       if (mSec) {
         const prevSec = { ...state.kp[mSec.id] };
@@ -755,6 +820,9 @@
     for (const g of parentLiGroups) {
       g.li.classList.remove('kp-hidden', 'kp-li-group-dim');
     }
+    for (const tg of tableGroups) {
+      tg.block.classList.remove('kp-hidden');
+    }
 
     let directSlashed = 0;
     let directWeak = 0;
@@ -780,6 +848,10 @@
       if (st === 'weak') directWeak++;
 
       let eff = st;
+      if (!eff && a.parentCallout) {
+        const cSt = getDirectStatus(a.parentCallout);
+        if (cSt) eff = cSt;
+      }
       if (!eff) {
         // Inherit from nearest marked enclosing section
         for (let k = a.enclosingSections.length - 1; k >= 0; k--) {
@@ -818,14 +890,18 @@
           }
         }
       }
-      // Dim individual mastered atoms (skipping any explicitly weak atom!)
-      const topHasNonMasteredAtom = new Set();
+      // Dim individual mastered atoms (skipping any explicitly weak atom or callout containing a weak table row!)
       const topHasAnyAtom = new Set();
       for (const a of atoms) {
         topHasAnyAtom.add(a.topIdx);
         const eff = atomEff.get(a);
-        if (eff === 'mastered') a.el.classList.add('kp-dimmed');
-        else topHasNonMasteredAtom.add(a.topIdx);
+        if (eff === 'mastered') {
+          if (a.kind === 'callout') {
+            const nestedRows = calloutTableChildren.get(a);
+            if (nestedRows && nestedRows.some(r => getDirectStatus(r) === 'weak')) continue;
+          }
+          a.el.classList.add('kp-dimmed');
+        }
       }
       // Dim residual non-atom blocks (e.g., figures, pre, intro p) under a mastered section
       for (const sec of sections) {
@@ -847,8 +923,14 @@
       const topHasVisibleAtom = new Set();
       for (const a of atoms) {
         topHasAnyAtom.add(a.topIdx);
-        if (atomEff.get(a) === 'mastered') a.el.classList.add('kp-hidden');
+        const isWeakCalloutHost = a.kind === 'callout' && (calloutTableChildren.get(a) || []).some(r => getDirectStatus(r) === 'weak');
+        if (atomEff.get(a) === 'mastered' && !isWeakCalloutHost) a.el.classList.add('kp-hidden');
         else topHasVisibleAtom.add(a.topIdx);
+      }
+      for (const tg of tableGroups) {
+        if (tg.rowAtoms.every(r => r.el.classList.contains('kp-hidden'))) {
+          tg.block.classList.add('kp-hidden');
+        }
       }
       for (const g of parentLiGroups) {
         if (g.childAtoms.length && g.childAtoms.every(a => a.el.classList.contains('kp-hidden'))) {
@@ -895,12 +977,23 @@
       for (const el of articleChildren) el.classList.add('kp-hidden');
       for (const a of atoms) a.el.classList.add('kp-hidden');
       for (const g of parentLiGroups) g.li.classList.add('kp-hidden');
+      for (const tg of tableGroups) tg.block.classList.add('kp-hidden');
 
       const revealedAncestors = new Set();
       const revealAncestors = list => {
         for (const anc of list) {
           anc.classList.remove('kp-hidden');
           revealedAncestors.add(anc);
+        }
+      };
+      const revealAtomContainers = a => {
+        articleChildren[a.topIdx].classList.remove('kp-hidden');
+        a.el.classList.remove('kp-hidden');
+        for (const pli of a.parentLis) pli.classList.remove('kp-hidden');
+        if (a.parentTableBlock) a.parentTableBlock.classList.remove('kp-hidden');
+        if (a.parentCallout) {
+          a.parentCallout.el.classList.remove('kp-hidden');
+          a.parentCallout.el.open = true;
         }
       };
 
@@ -914,18 +1007,15 @@
         }
         for (const a of atoms) {
           if (a.topIdx > sec.startIdx && a.topIdx < sec.endIdx && atomEff.get(a) !== 'mastered') {
-            a.el.classList.remove('kp-hidden');
-            if (a.parentLi) a.parentLi.classList.remove('kp-hidden');
+            revealAtomContainers(a);
           }
         }
       }
 
-      // Reveal individually marked weak atoms (even inside non-weak or slashed sections!)
+      // Reveal individually marked weak atoms (even inside non-weak or slashed sections/lists/tables!)
       for (const a of atoms) {
         if (getDirectStatus(a) !== 'weak') continue;
-        articleChildren[a.topIdx].classList.remove('kp-hidden');
-        a.el.classList.remove('kp-hidden');
-        if (a.parentLi) a.parentLi.classList.remove('kp-hidden');
+        revealAtomContainers(a);
         revealAncestors(a.ancestorNodes);
       }
 
